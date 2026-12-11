@@ -59,16 +59,20 @@ public final class JsonUnflattener {
 
   // Every key part is one nesting level, and a recursive JSON writer such as Gson's overflows the
   // stack on a deep enough structure, so keys are capped at Jackson 3's default write limit
-  private static final int MAX_NESTING_DEPTH = 500;
+  private static final int DEFAULT_MAX_NESTING_DEPTH = 500;
 
   // An array index in a key is padded with nulls up to its position, so a few bytes such as
-  // {"[200000000]":1} used to allocate hundreds of millions of elements. The nulls added during one
-  // unflattening are capped by the total length of its keys plus this allowance: every element of
-  // a flattened array has a key of its own, while sparse handwritten keys still get some room
+  // {"[200000000]":1} used to allocate hundreds of millions of elements. The elements added during
+  // one unflattening are capped by the total length of its keys plus this allowance: every element
+  // of a flattened array has a key of its own, while sparse handwritten keys still get some room
   private static final int ARRAY_PADDING_ALLOWANCE = 10_000;
 
   private static final class ArrayPaddingBudget {
-    private long remaining = ARRAY_PADDING_ALLOWANCE;
+    private long remaining;
+
+    private ArrayPaddingBudget(long remaining) {
+      this.remaining = remaining;
+    }
   }
 
   private static final Pattern naturalNumberPattern = Pattern.compile("\\d+");
@@ -125,6 +129,8 @@ public final class JsonUnflattener {
   private Character rightBracket = ']';
   private PrintMode printMode = PrintMode.MINIMAL;
   private KeyTransformer keyTrans = null;
+  private int maxNestingDepth = DEFAULT_MAX_NESTING_DEPTH;
+  private Long maxArrayElements = null;
 
   private JsonUnflattener newJsonUnflattener(JsonValueCore<?> jsonValue) {
     JsonUnflattener ju = new JsonUnflattener(jsonCore, jsonValue);
@@ -133,6 +139,8 @@ public final class JsonUnflattener {
     ju.withLeftAndRightBrackets(leftBracket, rightBracket);
     ju.withPrintMode(printMode);
     ju.withKeyTransformer(keyTrans);
+    ju.maxNestingDepth = maxNestingDepth;
+    ju.maxArrayElements = maxArrayElements;
     return ju;
   }
 
@@ -361,6 +369,46 @@ public final class JsonUnflattener {
     return this;
   }
 
+  /**
+   * A fluent setter to limit how many levels a single key may nest, which replaces the default
+   * limit of 500. A key nested deeper throws an {@link IllegalArgumentException}.<br>
+   * <br>
+   * Every key part becomes one nesting level of the output. Raising the limit lets a recursive JSON
+   * writer such as Gson's overflow the stack on a deep enough key, and Jackson 3 refuses to write
+   * more than 500 levels: json-base writes Jackson 3 nodes with Jackson's default settings, so even
+   * a custom ObjectMapper cannot raise that. {@link #unflattenAsMap()} also parses the output again,
+   * so the reading limit of the JSON library applies as well, ex: 255 levels for Gson.
+   * 
+   * @param maxNestingDepth the maximum number of parts in a key, at least 1
+   * @return this {@link JsonUnflattener}
+   */
+  public JsonUnflattener withMaxNestingDepth(int maxNestingDepth) {
+    isTrue(maxNestingDepth >= 1, "Maximum nesting depth must be at least 1");
+    this.maxNestingDepth = maxNestingDepth;
+    return this;
+  }
+
+  /**
+   * A fluent setter to limit how many array elements the indexed keys may create, which replaces
+   * the default limit. An array index pads the array with nulls up to its position (ex:
+   * {"a[5]":1} creates 6 elements), so a short key could otherwise allocate an array of any size;
+   * when the limit is exceeded, an {@link IllegalArgumentException} is thrown.<br>
+   * <br>
+   * By default, the number of elements is limited to the total length of all keys in the input
+   * plus 10,000, which the output of
+   * {@link com.github.wnameless.json.flattener.JsonFlattener} stays within, except an object key
+   * which looks like a large array index in {@link FlattenMode#MONGODB}. Use
+   * {@link Long#MAX_VALUE} to remove the limit.
+   * 
+   * @param maxArrayElements the maximum number of array elements created from indexed keys
+   * @return this {@link JsonUnflattener}
+   */
+  public JsonUnflattener withMaxArrayElements(long maxArrayElements) {
+    isTrue(maxArrayElements >= 0, "Maximum array elements cannot be negative");
+    this.maxArrayElements = maxArrayElements;
+    return this;
+  }
+
   private String writeByConfig(JsonValueBase<?> jsonValue) {
     switch (printMode) {
       case PRETTY:
@@ -376,9 +424,14 @@ public final class JsonUnflattener {
    * @return a JSON string of nested objects
    */
   public String unflatten() {
-    // Objects inside a kept array are unflattened again for every part of the key holding them, so
-    // the allowance is measured once over every key of the whole input
-    ArrayPaddingBudget budget = new ArrayPaddingBudget();
+    return unflatten(new ArrayPaddingBudget(
+        maxArrayElements != null ? maxArrayElements : ARRAY_PADDING_ALLOWANCE + totalKeyLength()));
+  }
+
+  // Objects inside a kept array are unflattened again for every part of the key holding them, so
+  // the allowance is measured once over every key of the whole input
+  private long totalKeyLength() {
+    long length = 0;
     Deque<JsonValueCore<?>> pending = new ArrayDeque<>();
     pending.push(root);
     while (!pending.isEmpty()) {
@@ -388,14 +441,14 @@ public final class JsonUnflattener {
         Iterator<String> names = obj.names();
         while (names.hasNext()) {
           String name = names.next();
-          budget.remaining += name.length();
+          length += name.length();
           pending.push(obj.get(name));
         }
       } else if (value.isArray()) {
         value.asArray().forEach(pending::push);
       }
     }
-    return unflatten(budget);
+    return length;
   }
 
   private String unflatten(ArrayPaddingBudget budget) {
@@ -422,8 +475,8 @@ public final class JsonUnflattener {
 
       Matcher matcher = keyPartPattern().matcher(key);
       while (matcher.find()) {
-        isTrue(++depth <= MAX_NESTING_DEPTH, "Key nesting depth exceeds the maximum allowed(%d)",
-            MAX_NESTING_DEPTH);
+        isTrue(++depth <= maxNestingDepth, "Key nesting depth exceeds the maximum allowed(%d)",
+            maxNestingDepth);
         String keyPart = matcher.group();
 
         if (objKey != null ^ aryIdx != null) {
@@ -596,7 +649,7 @@ public final class JsonUnflattener {
       ArrayPaddingBudget budget) {
     long padding = (long) index - jsonArray.size() + 1;
     if (padding <= 0) return;
-    isTrue(padding <= budget.remaining, "Array index(%d) is too large for the size of the input",
+    isTrue(padding <= budget.remaining, "Array index(%d) exceeds the allowed number of array elements",
         index);
     budget.remaining -= padding;
 

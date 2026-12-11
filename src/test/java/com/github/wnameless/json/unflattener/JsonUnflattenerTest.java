@@ -744,7 +744,7 @@ public class JsonUnflattenerTest {
     JsonCore<?> gson = new GsonJsonCore();
     IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new JsonUnflattener(gson, "{\"[10000000]\":1}").unflatten());
-    assertEquals("Array index(10000000) is too large for the size of the input", e.getMessage());
+    assertEquals("Array index(10000000) exceeds the allowed number of array elements", e.getMessage());
     assertThrows(IllegalArgumentException.class,
         () -> new JsonUnflattener("{\"[10000000]\":1}").unflatten());
     assertThrows(IllegalArgumentException.class,
@@ -830,6 +830,54 @@ public class JsonUnflattenerTest {
         new JsonUnflattener(gson, flat).withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
     assertEquals(Map.of("a", List.of(Map.of("b", 1))),
         new JsonUnflattener(gson, "{\"a\":[{\"b\":1}]}").unflattenAsMap());
+  }
+
+  @Test
+  public void testWithMaxArrayElements() {
+    List<?> padded = (List<?>) new JsonUnflattener("{\"[20000]\":1}")
+        .withMaxArrayElements(Long.MAX_VALUE).unflattenAsMap().get(JsonUnflattener.ROOT);
+    assertEquals(20001, padded.size());
+
+    // Every element created from an indexed key counts, padded or not
+    assertEquals("[null,null,1]",
+        new JsonUnflattener("{\"[2]\":1}").withMaxArrayElements(3).unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"[3]\":1}").withMaxArrayElements(3).unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"[0]\":1,\"[1]\":1,\"[2]\":1,\"[3]\":1}")
+            .withMaxArrayElements(3).unflatten());
+    assertEquals("{\"a\":1}", new JsonUnflattener("{\"a\":1}").withMaxArrayElements(0).unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"a\":1}").withMaxArrayElements(-1));
+
+    // Objects inside a kept array count towards the same limit
+    String kept = "{\"x\":[{\"[1]\":1},{\"[1]\":1}]}";
+    assertEquals("{\"x\":[[null,1],[null,1]]}", new JsonUnflattener(kept)
+        .withFlattenMode(FlattenMode.KEEP_ARRAYS).withMaxArrayElements(4).unflatten());
+    assertThrows(IllegalArgumentException.class, () -> new JsonUnflattener(kept)
+        .withFlattenMode(FlattenMode.KEEP_ARRAYS).withMaxArrayElements(3).unflatten());
+  }
+
+  @Test
+  public void testWithMaxNestingDepth() {
+    assertEquals("{\"a\":{\"b\":1}}",
+        new JsonUnflattener("{\"a.b\":1}").withMaxNestingDepth(2).unflatten());
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"a.b.c\":1}").withMaxNestingDepth(2).unflatten());
+    assertEquals("Key nesting depth exceeds the maximum allowed(2)", e.getMessage());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"a\":1}").withMaxNestingDepth(0));
+
+    // Objects inside a kept array are unflattened with the same limit
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"x\":[{\"a.b.c\":1}]}").withMaxNestingDepth(2).unflatten());
+
+    // Gson writes 600 levels on the default stack, while the default limit refuses them
+    JsonCore<?> gson = new GsonJsonCore();
+    String deep = "{\"a" + ".a".repeat(599) + "\":1}";
+    assertThrows(IllegalArgumentException.class, () -> new JsonUnflattener(gson, deep).unflatten());
+    assertEquals("{\"a\":".repeat(600) + "1" + "}".repeat(600),
+        new JsonUnflattener(gson, deep).withMaxNestingDepth(600).unflatten());
   }
 
 }

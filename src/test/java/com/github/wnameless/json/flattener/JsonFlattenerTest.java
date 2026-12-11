@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import com.github.wnameless.json.base.GsonJsonCore;
 import com.github.wnameless.json.base.Jackson3JsonCore;
 import com.github.wnameless.json.base.Jackson3JsonValue;
 import com.github.wnameless.json.base.JsonValueBase;
@@ -687,6 +688,87 @@ public class JsonFlattenerTest {
     assertEquals("{\"-a-0\":1}", flattened);
     assertEquals(json, new JsonUnflattener(flattened).withFlattenMode(FlattenMode.MONGODB)
         .withSeparator('-').unflatten());
+  }
+
+  @Test
+  public void testTotalKeyLengthLimit() {
+    // Every leaf repeats the whole key path, so a long key over many fields used to flatten into
+    // hundreds of millions of characters and run out of memory(OSS-Fuzz issue 560614361)
+    StringBuilder sb = new StringBuilder("{\"" + "k".repeat(5000) + "\":{\"s\":\"v\",\"t\":true,"
+        + "\"f\":false,\"n\":null,\"e\":[],\"o\":{},\"a\":[1,\"x\"],\"b\":{\"c\":2}");
+    for (int i = 0; i < 2100; i++) {
+      sb.append(",\"").append(i).append("\":0");
+    }
+    String json = sb.append("}}").toString();
+
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new GsonJsonCore(), json).flatten());
+    assertEquals("Total length of flattened keys exceeds the maximum allowed(10000000)",
+        e.getMessage());
+    assertThrows(IllegalArgumentException.class, () -> new JsonFlattener(json).flattenAsMap());
+    assertEquals(2109,
+        new JsonFlattener(json).withMaxTotalKeyLength(Long.MAX_VALUE).flattenAsMap().size());
+  }
+
+  @Test
+  public void testTotalKeyLengthLimitScalesWithInput() {
+    // Past 10 million characters, the keys may total 100 times the minified input
+    int fields = 13000;
+    StringBuilder sb = new StringBuilder();
+    long digits = 0;
+    for (int i = 0; i < fields; i++) {
+      sb.append(",\"").append(i).append("\":0");
+      digits += String.valueOf(i).length();
+    }
+    String body = "\":{" + sb.substring(1) + "}}";
+    long inputWithoutKey = "{\"".length() + body.length();
+
+    int keyLength = 1;
+    while ((long) fields * (keyLength + 1) + digits <= 100 * (inputWithoutKey + keyLength)) {
+      keyLength++;
+    }
+    assertTrue((long) fields * keyLength + digits > 10_000_000);
+    String within = "{\"" + "k".repeat(keyLength - 1) + body;
+    String beyond = "{\"" + "k".repeat(keyLength) + body;
+
+    assertEquals(fields, new JsonFlattener(within).flattenAsMap().size());
+    assertEquals(fields, new JsonFlattener(new GsonJsonCore(), within).flattenAsMap().size());
+    assertThrows(IllegalArgumentException.class, () -> new JsonFlattener(beyond).flattenAsMap());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new GsonJsonCore(), beyond).flattenAsMap());
+  }
+
+  @Test
+  public void testWithMaxTotalKeyLength() {
+    String json = "{\"abc\":{\"def\":1}}";
+    assertEquals("{\"abc.def\":1}", new JsonFlattener(json).withMaxTotalKeyLength(7).flatten());
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(json).withMaxTotalKeyLength(6).flatten());
+    assertEquals("Total length of flattened keys exceeds the maximum allowed(6)", e.getMessage());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(json).withMaxTotalKeyLength(-1));
+
+    JsonFlattener jf = new JsonFlattener(json);
+    assertEquals(1, jf.flattenAsMap().size());
+    jf.withMaxTotalKeyLength(6);
+    assertThrows(IllegalArgumentException.class, jf::flattenAsMap);
+
+    // Objects inside a kept array count towards the same limit: "a", "bbbb" and "cccc"
+    String kept = "{\"a\":[{\"bbbb\":1},{\"cccc\":1}]}";
+    assertEquals(kept, new JsonFlattener(kept).withFlattenMode(FlattenMode.KEEP_ARRAYS)
+        .withMaxTotalKeyLength(9).flatten());
+    assertThrows(IllegalArgumentException.class, () -> new JsonFlattener(kept)
+        .withFlattenMode(FlattenMode.KEEP_ARRAYS).withMaxTotalKeyLength(8).flatten());
+  }
+
+  @Test
+  public void testFailedFlatteningIsNotCached() {
+    // A failure used to leave a partial map behind, which the next call returned as the result
+    JsonFlattener jf =
+        new JsonFlattener("{\"a\":1,\"b.c\":2}").withFlattenMode(FlattenMode.MONGODB);
+    assertThrows(IllegalArgumentException.class, jf::flattenAsMap);
+    assertThrows(IllegalArgumentException.class, jf::flattenAsMap);
+    assertThrows(IllegalArgumentException.class, jf::flatten);
   }
 
 }

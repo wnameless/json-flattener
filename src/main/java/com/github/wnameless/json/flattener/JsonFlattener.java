@@ -123,6 +123,72 @@ public final class JsonFlattener {
   private PrintMode printMode = PrintMode.MINIMAL;
   private KeyTransformer keyTrans = null;
   private boolean ignoreReservedCharacters = false;
+  private Long maxTotalKeyLength = null;
+  private KeyLengthBudget keyLengthBudget;
+
+  // Every leaf repeats the whole key path, so the output can grow quadratically with the input, ex:
+  // a 40 KB key over 88 KB of fields flattens to 480 million characters. Real JSON measured at most
+  // 6 times its minified length in keys and synthetic worst cases about 30 times, so the total key
+  // length is capped at 100 times the input, and never below 10 million characters
+  private static final long DEFAULT_KEY_LENGTH_FLOOR = 10_000_000;
+  private static final long DEFAULT_KEY_LENGTH_RATIO = 100;
+
+  private static final class KeyLengthBudget {
+    private final JsonValueBase<?> source;
+    private long limit;
+    private boolean sized;
+    private long used;
+
+    private KeyLengthBudget(JsonValueBase<?> source, Long maxTotalKeyLength) {
+      this.source = source;
+      sized = maxTotalKeyLength != null;
+      limit = sized ? maxTotalKeyLength : DEFAULT_KEY_LENGTH_FLOOR;
+    }
+
+    private void spend(int keyLength) {
+      used += keyLength;
+      if (used <= limit) return;
+
+      // Measuring the input costs a full walk, so it is deferred until the floor is passed
+      if (!sized) {
+        sized = true;
+        limit = Math.max(limit, DEFAULT_KEY_LENGTH_RATIO * minifiedLength(source));
+      }
+      isTrue(used <= limit, "Total length of flattened keys exceeds the maximum allowed(%d)",
+          limit);
+    }
+  }
+
+  // Length of the JSON written without whitespace, escapes aside
+  private static long minifiedLength(JsonValueBase<?> json) {
+    long length = 0;
+    Deque<JsonValueBase<?>> pending = new ArrayDeque<>();
+    pending.push(json);
+    while (!pending.isEmpty()) {
+      JsonValueBase<?> val = pending.pop();
+      if (val.isObject()) {
+        length += 1 + Math.max(val.asObject().size(), 1); // braces and commas
+        for (var member : val.asObject()) {
+          length += member.getKey().length() + 3; // quotes and colon
+          pending.push(member.getValue());
+        }
+      } else if (val.isArray()) {
+        length += 1 + Math.max(val.asArray().size(), 1); // brackets and commas
+        for (var element : val.asArray()) {
+          pending.push(element);
+        }
+      } else if (val.isString()) {
+        length += val.asString().length() + 2;
+      } else if (val.isNumber()) {
+        length += val.asNumber().toString().length();
+      } else if (val.isBoolean()) {
+        length += val.asBoolean() ? 4 : 5;
+      } else {
+        length += 4; // null
+      }
+    }
+    return length;
+  }
 
   private JsonFlattener newJsonFlattener(JsonValueBase<?> jsonVal) {
     JsonFlattener jf = new JsonFlattener(jsonVal);
@@ -314,6 +380,26 @@ public final class JsonFlattener {
   }
 
   /**
+   * A fluent setter to limit the total length of all flattened keys, which replaces the default
+   * limit. Flattening repeats the whole key path for every value, so the output can grow
+   * quadratically with the input; when the limit is exceeded, an {@link IllegalArgumentException}
+   * is thrown.<br>
+   * <br>
+   * By default, the total length is limited to 100 times the length of the minified input JSON,
+   * and never below 10,000,000 characters, which is far above what ordinary JSON needs. Use
+   * {@link Long#MAX_VALUE} to remove the limit.
+   * 
+   * @param maxTotalKeyLength the maximum total length of all flattened keys
+   * @return this {@link JsonFlattener}
+   */
+  public JsonFlattener withMaxTotalKeyLength(long maxTotalKeyLength) {
+    isTrue(maxTotalKeyLength >= 0, "Maximum total key length cannot be negative");
+    this.maxTotalKeyLength = maxTotalKeyLength;
+    flattenedMap = null;
+    return this;
+  }
+
+  /**
    * Returns a flattened JSON string.
    * 
    * @return a flattened JSON string
@@ -354,9 +440,29 @@ public final class JsonFlattener {
    * @return a flattened JSON as Map
    */
   public Map<String, Object> flattenAsMap() {
+    return flattenWithBudget(null);
+  }
+
+  // Objects inside a kept array are flattened by another JsonFlattener which shares the budget
+  private Map<String, Object> flattenWithBudget(KeyLengthBudget sharedBudget) {
     if (flattenedMap != null) return flattenedMap;
 
+    keyLengthBudget =
+        sharedBudget != null ? sharedBudget : new KeyLengthBudget(source, maxTotalKeyLength);
     flattenedMap = newJsonifyLinkedHashMap();
+    try {
+      reduceAll();
+    } catch (RuntimeException e) {
+      // Keep a failed attempt from being cached as a partial result
+      flattenedMap = null;
+      elementIters.clear();
+      throw e;
+    }
+
+    return flattenedMap;
+  }
+
+  private void reduceAll() {
     reduce(source);
 
     while (!elementIters.isEmpty()) {
@@ -373,8 +479,6 @@ public final class JsonFlattener {
         reduce(val);
       }
     }
-
-    return flattenedMap;
   }
 
   private void reduce(JsonValueBase<?> val) {
@@ -436,7 +540,7 @@ public final class JsonFlattener {
           return array;
         } else if (val.isObject()) {
           if (val.asObject().iterator().hasNext()) {
-            return newJsonFlattener(val).flattenAsMap();
+            return newJsonFlattener(val).flattenWithBudget(keyLengthBudget);
           } else {
             return newJsonifyLinkedHashMap();
           }
@@ -462,6 +566,12 @@ public final class JsonFlattener {
   }
 
   private String computeKey() {
+    String key = buildKey();
+    keyLengthBudget.spend(key.length());
+    return key;
+  }
+
+  private String buildKey() {
     if (elementIters.isEmpty()) return ROOT;
 
     StringBuilder sb = new StringBuilder();

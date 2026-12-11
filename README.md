@@ -107,9 +107,12 @@ System.out.println(nestedJsonWithDotKey);
 
 Because of the above, the flattened representation must not be used as a security boundary. Validating, filtering or deduplicating flattened keys and then unflattening the result is unsafe: a value may end up at a path other than the one which was inspected. Such checks belong on the JSON structure itself or on the data after unflattening.
 
+Flattening repeats the full key path for every leaf value, so the flattened output can grow quadratically with the size of the input, ex: a 128 KB JSON with one long key over many fields would flatten to nearly 500 million characters. Unflattening pads arrays with nulls up to the index in a key, so a short key such as `"[200000000]"` asks for a huge array. Both are bounded by [default size limits](#19.0.1) which ordinary JSON stays far below; raise them only for input you trust.
+
 # Feature List<a id='top'></a>
 | Name | Description | Since |
 | --- | --- | --- |
+| [Size limits](#19.0.1) | overridable limits on flattened key length, unflattened array elements and nesting depth | v0.19.0 |
 | Jackson 3 | Jackson 2 is replaced by Jackson 3, but Jackson 2 is still supported through [json-base](https://github.com/wnameless/json-base). | v0.18.0 |
 | Jackson, Gson, org.json, Jakarta | Upgrading [json-base](https://github.com/wnameless/json-base) to support 4 major JSON implementations | v0.16.0 |
 | [JsonFlattenerFactory](#14.0.1) | produces any JsonFlattener with preconfigured settings | v0.14.0 |
@@ -131,6 +134,24 @@ Because of the above, the flattened representation must not be used as a securit
 | [StringEscapePolicy](#2.0.2) | NORMAL, ALL_UNICODES | v0.2.0 |
 | [Separator](#2.0.3) | customized separator | v0.2.0 |
 | [PrintMode](#2.0.4) | MINIMAL, PRETTY | v0.2.0 |
+
+### [:top:](#top) Size limits<a id='19.0.1'></a> - overridable limits on flattened key length, unflattened array elements and nesting depth
+| Limit | Default | Override |
+| --- | --- | --- |
+| Total length of all flattened keys | 100 times the minified input, at least 10,000,000 characters | `JsonFlattener#withMaxTotalKeyLength(long)` |
+| Array elements created from indexed keys, padded nulls included | total length of all keys in the input plus 10,000 | `JsonUnflattener#withMaxArrayElements(long)` |
+| Parts of a single key, which become nesting levels | 500 | `JsonUnflattener#withMaxNestingDepth(int)` |
+
+Exceeding a limit throws an IllegalArgumentException.
+```java
+// Raises the limits for trusted input
+String flattened = new JsonFlattener(json).withMaxTotalKeyLength(Long.MAX_VALUE).flatten();
+String unflattened = new JsonUnflattener(flattened).withMaxArrayElements(Long.MAX_VALUE).unflatten();
+
+// Applies the same limits to every instance of a factory
+JsonFlattenerFactory factory = new JsonFlattenerFactory(jf -> jf.withMaxTotalKeyLength(50_000_000));
+```
+A recursive JSON writer such as Gson's can overflow the stack when `withMaxNestingDepth` is raised far enough, and Jackson 3 refuses to write more than 500 levels: json-base writes Jackson 3 nodes with Jackson's default settings, so even a custom ObjectMapper cannot raise that. `unflattenAsMap()` parses the output again, so the reading limit of the JSON library applies as well, ex: 255 levels for Gson.
 
 ### [:top:](#top) JsonFlattenerFactory<a id='14.0.1'></a> - produces any JsonFlattener with preconfigured settings
 ```java
