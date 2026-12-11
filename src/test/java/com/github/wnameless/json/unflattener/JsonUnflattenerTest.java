@@ -813,4 +813,23 @@ public class JsonUnflattenerTest {
     assertEquals(json, JsonUnflattener.unflatten(reversed));
   }
 
+  @Test
+  public void testArraysOfObjectsWithNonDefaultJsonCore() {
+    // Objects and arrays inside an array value used to be unflattened with Jackson3JsonCore whatever
+    // JsonCore was given, so mixing Gson values into Jackson nodes threw ClassCastException
+    JsonCore<?> gson = new GsonJsonCore();
+    assertEquals("{\"a\":[{\"b\":1}]}",
+        new JsonUnflattener(gson, "{\"a\":[{\"b\":1}]}").unflatten());
+    assertEquals("{\"a\":[1,[2]]}", new JsonUnflattener(gson, "{\"a\":[1,[2]]}").unflatten());
+    assertEquals("[{\"b\":1}]", new JsonUnflattener(gson, "[{\"b\":1}]")
+        .withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+
+    String json = "{\"a\":{\"c\":[{\"b\":[1,{\"d\":null}]},[{\"e\":\"f\"}],3]}}";
+    String flat = new JsonFlattener(gson, json).withFlattenMode(FlattenMode.KEEP_ARRAYS).flatten();
+    assertEquals(json,
+        new JsonUnflattener(gson, flat).withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+    assertEquals(Map.of("a", List.of(Map.of("b", 1))),
+        new JsonUnflattener(gson, "{\"a\":[{\"b\":1}]}").unflattenAsMap());
+  }
+
 }

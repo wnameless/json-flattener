@@ -181,3 +181,4 @@ Version 0.18.6
 
 Version 0.18.7
 * Fix the excessive memory use when unflattening a key with a huge array index, the nulls padded in front of indexed elements are now limited to the total length of the keys plus 10000, and a larger index throws IllegalArgumentException(ex: {"[200000000]":1}, and in MONGODB mode {"a.20000":1})
+* Fix the ClassCastException when unflattening an array value which holds objects or arrays with a JsonCore other than Jackson3JsonCore, such as the KEEP_ARRAYS round trip with GsonJsonCore(ex: {"a":[{"b":1}]}, {"a":[1,[2]]})
