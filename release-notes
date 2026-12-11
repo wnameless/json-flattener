@@ -193,3 +193,4 @@ Version 0.19.0
 
 Version 0.19.1
 * Fix the StringEscapePolicy not applying to strings inside kept arrays in KEEP_ARRAYS and KEEP_PRIMITIVE_ARRAYS modes, nested values were always escaped by StringEscapePolicy.DEFAULT(ex: {"a":["太極"]} with StringEscapePolicy.ALL flattened to {"a":["太極"]} instead of {"a":["\u592A\u6975"]})
+* Upgrade json-base to 3.1.1, which fixes the PrintMode.PRETTY layout of objects and arrays inside arrays and writes empty ones as { } and [ ](ex: [{"a":1,"b":2}] printed "a" : 1, "b" : 2 on one line)
