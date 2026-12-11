@@ -189,3 +189,4 @@ Version 0.19.0
 * Upgrade json-base to 3.1.0, which returns a number beyond the double range as a Double infinity instead of throwing(ex: {"a":1e400} with Jackson3JsonCore)
 * Write non-finite numbers as strings in flattened JSON, as Jackson does, since JSON has no literal for them(ex: {"a":1e400} flattens to {"a":"Infinity"} with Jackson3JsonCore)
 * JsonUnflattener writes its output with JsonCore#toJson, so the settings of a custom ObjectMapper apply, such as a raised nesting limit in StreamWriteConstraints, while PrintMode.MINIMAL output stays minimal even when the ObjectMapper indents
+* Upgrade jackson-databind to 3.3.0, the version json-base 3.1.0 is built with
