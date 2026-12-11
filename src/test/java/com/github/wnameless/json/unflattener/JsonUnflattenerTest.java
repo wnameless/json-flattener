@@ -880,4 +880,28 @@ public class JsonUnflattenerTest {
         new JsonUnflattener(gson, deep).withMaxNestingDepth(600).unflatten());
   }
 
+  @Test
+  public void testUnflattenAsMapWritesNoJson() {
+    // unflattenAsMap and the objects inside kept arrays used to write their result and parse it back,
+    // so Gson refused anything deeper than its 255-level reading limit below the default of 500
+    JsonCore<?> gson = new GsonJsonCore();
+    String deep = "{\"a" + ".a".repeat(499) + "\":1}";
+    Map<String, Object> map = new JsonUnflattener(gson, deep).unflattenAsMap();
+    for (int i = 0; i < 499; i++) {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> inner = (Map<String, Object>) map.get("a");
+      map = inner;
+    }
+    assertEquals(1, ((Number) map.get("a")).intValue());
+
+    String kept = "{\"x\":[{\"a" + ".a".repeat(299) + "\":1}]}";
+    assertEquals("{\"x\":[" + "{\"a\":".repeat(300) + "1" + "}".repeat(300) + "]}",
+        new JsonUnflattener(gson, kept).withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+
+    // Jackson 3 refuses to write more than 500 levels, which a Map never needs
+    String deeper = "{\"a" + ".a".repeat(599) + "\":1}";
+    assertDoesNotThrow(
+        () -> new JsonUnflattener(deeper).withMaxNestingDepth(600).unflattenAsMap());
+  }
+
 }

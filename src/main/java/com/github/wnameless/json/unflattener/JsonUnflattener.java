@@ -19,7 +19,6 @@ import static com.github.wnameless.json.flattener.FlattenMode.MONGODB;
 import static org.apache.commons.lang3.Validate.isTrue;
 import java.io.IOException;
 import java.io.Reader;
-import java.io.StringWriter;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -373,11 +372,11 @@ public final class JsonUnflattener {
    * A fluent setter to limit how many levels a single key may nest, which replaces the default
    * limit of 500. A key nested deeper throws an {@link IllegalArgumentException}.<br>
    * <br>
-   * Every key part becomes one nesting level of the output. Raising the limit lets a recursive JSON
-   * writer such as Gson's overflow the stack on a deep enough key, and Jackson 3 refuses to write
-   * more than 500 levels: json-base writes Jackson 3 nodes with Jackson's default settings, so even
-   * a custom ObjectMapper cannot raise that. {@link #unflattenAsMap()} also parses the output again,
-   * so the reading limit of the JSON library applies as well, ex: 255 levels for Gson.
+   * Every key part becomes one nesting level of the output. Raising the limit far enough lets
+   * recursive code overflow the stack, ex: Gson's JSON writer or the conversion to a Map at a few
+   * thousand levels. Besides, {@link #unflatten()} with Jackson 3 refuses to write more than 500
+   * levels: json-base writes Jackson 3 nodes with Jackson's default settings, so even a custom
+   * ObjectMapper cannot raise that, while {@link #unflattenAsMap()} writes no JSON.
    * 
    * @param maxNestingDepth the maximum number of parts in a key, at least 1
    * @return this {@link JsonUnflattener}
@@ -418,14 +417,20 @@ public final class JsonUnflattener {
     }
   }
 
+
   /**
    * Returns a JSON string of nested objects by the given flattened JSON string.
    * 
    * @return a JSON string of nested objects
    */
   public String unflatten() {
-    return unflatten(new ArrayPaddingBudget(
-        maxArrayElements != null ? maxArrayElements : ARRAY_PADDING_ALLOWANCE + totalKeyLength()));
+    JsonValueCore<?> unflattened = unflattenToValue(newArrayPaddingBudget());
+    return root.isObject() || root.isArray() ? writeByConfig(unflattened) : root.toString();
+  }
+
+  private ArrayPaddingBudget newArrayPaddingBudget() {
+    return new ArrayPaddingBudget(
+        maxArrayElements != null ? maxArrayElements : ARRAY_PADDING_ALLOWANCE + totalKeyLength());
   }
 
   // Objects inside a kept array are unflattened again for every part of the key holding them, so
@@ -451,15 +456,15 @@ public final class JsonUnflattener {
     return length;
   }
 
-  private String unflatten(ArrayPaddingBudget budget) {
-    StringWriter sw = new StringWriter();
+  // The unflattened structure is built once and handed over as is, so unflattenAsMap and the
+  // objects inside kept arrays never write it out and parse it back: that round trip used to add
+  // the reading limits of the JSON library, ex: Gson's 255 levels, to the writing ones
+  private JsonValueCore<?> unflattenToValue(ArrayPaddingBudget budget) {
     if (root.isArray()) {
-      JsonArrayCore<?> unflattenedArray = unflattenArray(root.asArray(), budget);
-      sw.append(writeByConfig(unflattenedArray.asValue()));
-      return sw.toString();
+      return unflattenArray(root.asArray(), budget).asValue();
     }
     if (!root.isObject()) {
-      return root.toString();
+      return root;
     }
 
     JsonObjectCore<?> flattened = root.asObject();
@@ -510,8 +515,7 @@ public final class JsonUnflattener {
       setUnflattenedValue(flattened, key, currentVal, objKey, aryIdx, budget);
     }
 
-    sw.append(writeByConfig(unflattened));
-    return sw.toString();
+    return unflattened;
   }
 
   /**
@@ -520,13 +524,13 @@ public final class JsonUnflattener {
    * @return a Java Map of nested objects
    */
   public Map<String, Object> unflattenAsMap() {
-    JsonValueCore<?> flattenedValue = jsonCore.parse(unflatten());
-    if (flattenedValue.isArray() || !flattenedValue.isObject()) {
-      JsonObjectCore<?> jsonObj = jsonCore.parse("{}").asObject();
-      jsonObj.set(ROOT, flattenedValue);
-      return jsonObj.toMap();
+    JsonValueCore<?> unflattened = unflattenToValue(newArrayPaddingBudget());
+    if (unflattened.isObject()) {
+      return unflattened.asObject().toMap();
     } else {
-      return flattenedValue.asObject().toMap();
+      JsonObjectCore<?> jsonObj = jsonCore.parse("{}").asObject();
+      jsonObj.set(ROOT, unflattened);
+      return jsonObj.toMap();
     }
   }
 
@@ -538,7 +542,7 @@ public final class JsonUnflattener {
         unflattenArray.add(unflattenArray(value.asArray(), budget));
       } else if (value.isObject()) {
         JsonValueCore<?> obj;
-        obj = jsonCore.parse(newJsonUnflattener(value).unflatten(budget));
+        obj = newJsonUnflattener(value).unflattenToValue(budget);
         unflattenArray.add(obj);
       } else {
         unflattenArray.add(value);
@@ -633,7 +637,7 @@ public final class JsonUnflattener {
       if (val.isArray()) {
         JsonArrayCore<?> jsonArray = jsonCore.parse("[]").asArray();
         for (JsonValueCore<?> arrayVal : val.asArray()) {
-          jsonArray.add(parseJson(newJsonUnflattener(arrayVal).unflatten(budget)));
+          jsonArray.add(newJsonUnflattener(arrayVal).unflattenToValue(budget));
         }
         currentVal.asObject().set(objKey, jsonArray);
       } else {

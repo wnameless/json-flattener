@@ -151,7 +151,7 @@ String unflattened = new JsonUnflattener(flattened).withMaxArrayElements(Long.MA
 // Applies the same limits to every instance of a factory
 JsonFlattenerFactory factory = new JsonFlattenerFactory(jf -> jf.withMaxTotalKeyLength(50_000_000));
 ```
-A recursive JSON writer such as Gson's can overflow the stack when `withMaxNestingDepth` is raised far enough, and Jackson 3 refuses to write more than 500 levels: json-base writes Jackson 3 nodes with Jackson's default settings, so even a custom ObjectMapper cannot raise that. `unflattenAsMap()` parses the output again, so the reading limit of the JSON library applies as well, ex: 255 levels for Gson.
+Raising `withMaxNestingDepth` far enough lets recursive code overflow the stack, ex: Gson's JSON writer or the conversion to a Map at a few thousand levels. Besides, `unflatten()` with Jackson 3 refuses to write more than 500 levels: json-base writes Jackson 3 nodes with Jackson's default settings, so even a custom ObjectMapper cannot raise that, while `unflattenAsMap()` writes no JSON.
 
 ### [:top:](#top) JsonFlattenerFactory<a id='14.0.1'></a> - produces any JsonFlattener with preconfigured settings
 ```java
