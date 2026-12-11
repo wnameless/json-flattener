@@ -31,19 +31,44 @@ public class JsonifyArrayList<E> extends ArrayList<E> {
 
   private static final long serialVersionUID = 1L;
 
+  /**
+   * The translator escaping every string of this list, nested values included, when it is written as
+   * JSON.
+   */
   private CharSequenceTranslator translator =
       StringEscapePolicy.DEFAULT.getCharSequenceTranslator();
 
+  /**
+   * Creates an empty {@link JsonifyArrayList}.
+   */
   public JsonifyArrayList() {}
 
+  /**
+   * Creates a {@link JsonifyArrayList} holding the elements of the given collection, in its iteration order.
+   * 
+   * @param coll a {@link Collection}
+   */
   public JsonifyArrayList(Collection<E> coll) {
     super(coll);
   }
 
+  /**
+   * Sets the translator escaping strings when this list is written as JSON, ex: the
+   * {@link CharSequenceTranslatorFactory#getCharSequenceTranslator()} of a
+   * {@link StringEscapePolicy}. It applies to nested values as well.
+   * 
+   * @param translator a {@link CharSequenceTranslator}
+   */
   public void setTranslator(CharSequenceTranslator translator) {
     this.translator = translator;
   }
 
+  /**
+   * Returns the JSON of this list in the given {@link PrintMode}.
+   * 
+   * @param printMode a {@link PrintMode}
+   * @return a JSON string
+   */
   public String toString(PrintMode printMode) {
     switch (printMode) {
       case PRETTY:

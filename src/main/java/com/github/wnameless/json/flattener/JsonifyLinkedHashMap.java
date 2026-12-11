@@ -33,19 +33,44 @@ public class JsonifyLinkedHashMap<K, V> extends LinkedHashMap<K, V> {
 
   private static final long serialVersionUID = 1L;
 
+  /**
+   * The translator escaping every string of this map, nested values included, when it is written as
+   * JSON.
+   */
   private CharSequenceTranslator translator =
       StringEscapePolicy.DEFAULT.getCharSequenceTranslator();
 
+  /**
+   * Creates an empty {@link JsonifyLinkedHashMap}.
+   */
   public JsonifyLinkedHashMap() {}
 
+  /**
+   * Creates a {@link JsonifyLinkedHashMap} holding the mappings of the given map, in its iteration order.
+   * 
+   * @param map a {@link Map}
+   */
   public JsonifyLinkedHashMap(Map<K, V> map) {
     super(map);
   }
 
+  /**
+   * Sets the translator escaping strings when this map is written as JSON, ex: the
+   * {@link CharSequenceTranslatorFactory#getCharSequenceTranslator()} of a
+   * {@link StringEscapePolicy}. It applies to nested values as well.
+   * 
+   * @param translator a {@link CharSequenceTranslator}
+   */
   public void setTranslator(CharSequenceTranslator translator) {
     this.translator = translator;
   }
 
+  /**
+   * Returns the JSON of this map in the given {@link PrintMode}.
+   * 
+   * @param printMode a {@link PrintMode}
+   * @return a JSON string
+   */
   public String toString(PrintMode printMode) {
     switch (printMode) {
       case PRETTY:
