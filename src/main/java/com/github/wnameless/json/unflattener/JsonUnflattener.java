@@ -21,10 +21,8 @@ import java.io.IOException;
 import java.io.Reader;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import com.github.wnameless.json.base.Jackson3JsonCore;
 import com.github.wnameless.json.base.JsonArrayCore;
@@ -73,10 +71,7 @@ public final class JsonUnflattener {
     }
   }
 
-  private static final Pattern naturalNumberPattern = Pattern.compile("\\d+");
   private static final Pattern illegalSeparatorPattern = Pattern.compile("[\"\\s]");
-
-  private final Map<String, Pattern> patternCache = new HashMap<>();
 
   /**
    * Returns a JSON string of nested objects by the given flattened JSON string.
@@ -219,71 +214,6 @@ public final class JsonUnflattener {
     root = jsonCore.parse(new JsonifyLinkedHashMap<>(flattenedMap).toString());
   }
 
-  private Pattern arrayIndexPattern() {
-    String regex = Pattern.quote(leftBracket.toString()) + "\\s*\\d+\\s*"
-        + Pattern.quote(rightBracket.toString());
-    if (!patternCache.containsKey(regex)) {
-      patternCache.put(regex, Pattern.compile(regex));
-    }
-    return patternCache.get(regex);
-  }
-
-  private Pattern objectComplexKeyPattern() {
-    // [\s\S] is used instead of "." because "." does not match line terminators (LF, CR,
-    // NEL, LS, PS). Pattern.DOTALL cannot be used here since keyPartPattern() concatenates the
-    // pattern strings and recompiles them, which would drop any compile flag.
-    String regex = Pattern.quote(leftBracket.toString()) + "\\s*\"[\\s\\S]*?\"\\s*"
-        + Pattern.quote(rightBracket.toString());
-    if (!patternCache.containsKey(regex)) {
-      patternCache.put(regex, Pattern.compile(regex));
-    }
-    return patternCache.get(regex);
-  }
-
-  private Pattern objectKeyPattern() {
-    String regex = "[^" + Pattern.quote(separator.toString())
-        + Pattern.quote(leftBracket.toString()) + Pattern.quote(rightBracket.toString()) + "]+";
-    if (!patternCache.containsKey(regex)) {
-      patternCache.put(regex, Pattern.compile(regex));
-    }
-    return patternCache.get(regex);
-  }
-
-  private Pattern keyPartPattern() {
-    if (flattenMode.equals(MONGODB)) {
-      String separatorRegex = Pattern.quote(separator.toString());
-      // The opening of a bracket-quoted complex key, e.g. ["
-      String complexKeyStart = Pattern.quote(leftBracket.toString()) + "\\s*\"";
-
-      // A key part is either a bracket-quoted complex key (which JsonFlattener appends without a
-      // separator, e.g. abc["d[e]"]), or a run of non-separator characters that does not contain
-      // the opening of a complex key. Whitespace and brackets are legal inside plain keys, so
-      // neither \\b nor \\s may be used to delimit them. The plain key quantifier is possessive
-      // because a quantified group is compiled into a Pattern$GroupCurly, whose greedy matching
-      // recurses once per change of match width and therefore overflows the stack on keys that
-      // alternate between BMP characters and surrogate pairs. A plain key run is never backtracked
-      // into, so the possessive quantifier matches the very same key parts.
-      String regex = objectComplexKeyPattern().pattern() // Bracket-quoted complex key
-          + "|(?:(?!" + complexKeyStart + ")[^" + separatorRegex + "])++" // Plain key
-          + "|^(?=" + separatorRegex + ")" // Empty string before separator at start
-          + "|(?<=" + separatorRegex + ")$" // Empty string after separator at end
-          + "|(?<=" + separatorRegex + ")(?=" + separatorRegex + ")"; // Empty strings between
-                                                                      // separators
-
-      if (!patternCache.containsKey(regex)) {
-        patternCache.put(regex, Pattern.compile(regex));
-      }
-      return patternCache.get(regex);
-    } else {
-      String regex = arrayIndexPattern().pattern() + "|" + objectComplexKeyPattern().pattern() + "|"
-          + objectKeyPattern().pattern();
-      if (!patternCache.containsKey(regex)) {
-        patternCache.put(regex, Pattern.compile(regex));
-      }
-      return patternCache.get(regex);
-    }
-  }
-
   /**
    * A fluent setter to setup a mode of the {@link JsonUnflattener}.
    * 
@@ -310,7 +240,6 @@ public final class JsonUnflattener {
     isTrue(!leftBracket.equals(separator) && !rightBracket.equals(separator),
         "Separator(%s) is already used in brackets", separatorStr);
 
-    patternCache.clear();
     this.separator = separator;
     return this;
   }
@@ -337,7 +266,6 @@ public final class JsonUnflattener {
     isTrue(!illegalBracketsPattern.matcher(rightBracketStr).matches(),
         "Right bracket contains illegal character(%s)", rightBracketStr);
 
-    patternCache.clear();
     this.leftBracket = leftBracket;
     this.rightBracket = rightBracket;
     return this;
@@ -480,11 +408,11 @@ public final class JsonUnflattener {
       Integer aryIdx = null;
       int depth = 0;
 
-      Matcher matcher = keyPartPattern().matcher(key);
-      while (matcher.find()) {
+      KeyTokenizer keyParts =
+          new KeyTokenizer(key, flattenMode.equals(MONGODB), separator, leftBracket, rightBracket);
+      for (String keyPart = keyParts.next(); keyPart != null; keyPart = keyParts.next()) {
         isTrue(++depth <= maxNestingDepth, "Key nesting depth exceeds the maximum allowed(%d)",
             maxNestingDepth);
-        String keyPart = matcher.group();
 
         if (objKey != null ^ aryIdx != null) {
           if (isJsonArray(keyPart)) {
@@ -555,11 +483,7 @@ public final class JsonUnflattener {
   }
 
   private String extractKey(String keyPart) {
-    if (objectComplexKeyPattern().matcher(keyPart).matches()) {
-      keyPart = keyPart.replaceAll("^" + Pattern.quote(leftBracket.toString()) + "\\s*\"", "");
-      keyPart = keyPart.replaceAll("\"\\s*" + Pattern.quote(rightBracket.toString()) + "$", "");
-    }
-
+    keyPart = KeyTokenizer.unquoteComplexKey(keyPart, leftBracket, rightBracket);
     return keyTrans != null ? keyTrans.transform(keyPart) : keyPart;
   }
 
@@ -567,13 +491,13 @@ public final class JsonUnflattener {
     if (flattenMode.equals(MONGODB))
       return Integer.valueOf(keyPart);
     else
-      return Integer.valueOf(keyPart.replaceAll("[" + Pattern.quote(leftBracket.toString())
-          + Pattern.quote(rightBracket.toString()) + "\\s]", ""));
+      return Integer.valueOf(
+          KeyTokenizer.removeBracketsAndWhitespace(keyPart, leftBracket, rightBracket));
   }
 
   private boolean isJsonArray(String keyPart) {
-    return arrayIndexPattern().matcher(keyPart).matches()
-        || (flattenMode.equals(MONGODB) && naturalNumberPattern.matcher(keyPart).matches());
+    return KeyTokenizer.isBracketedIndex(keyPart, leftBracket, rightBracket)
+        || (flattenMode.equals(MONGODB) && KeyTokenizer.isNaturalNumber(keyPart));
   }
 
   private JsonArrayCore<?> findOrCreateJsonArray(JsonValueCore<?> currentVal, String objKey,
