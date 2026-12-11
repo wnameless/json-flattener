@@ -101,7 +101,7 @@ System.out.println(nestedJsonWithDotKey);
 
 | Case | Example |
 | --- | --- |
-| In `FlattenMode.MONGODB`, an object key which looks like an array index is restored as an array, because dot notation cannot tell the field `"1"` from the index `1` | `{"a":{"1":2}}` -> `{"a.1":2}` -> `{"a":[null,2]}` |
+| In `FlattenMode.MONGODB`, an object key which looks like an array index is restored as an array, because dot notation cannot tell the field `"1"` from the index `1`; a key too large to pad as an index makes unflattening throw IllegalArgumentException | `{"a":{"1":2}}` -> `{"a.1":2}` -> `{"a":[null,2]}` |
 | Flattening and unflattening must share the same settings; a different FlattenMode, separator, bracket pair or KeyTransformer produces a different structure | `{"a":{"b":1}}` -> `{"a.b":1}` -> `{"a":{"b":1}}` with separator `.`, but `{"a.b":1}` with separator `,` |
 | `ignoreReservedCharacters()` skips the key validation, which permits keys that cannot be parsed back, and it is a `JsonFlattener` option only | `{"a.b":1}` in MONGODB mode -> `{"a.b":1}` -> `{"a":{"b":1}}` |
 

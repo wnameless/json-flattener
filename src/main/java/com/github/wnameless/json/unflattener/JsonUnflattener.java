@@ -20,6 +20,8 @@ import static org.apache.commons.lang3.Validate.isTrue;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringWriter;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -58,6 +60,16 @@ public final class JsonUnflattener {
   // Every key part is one nesting level, and a recursive JSON writer such as Gson's overflows the
   // stack on a deep enough structure, so keys are capped at Jackson 3's default write limit
   private static final int MAX_NESTING_DEPTH = 500;
+
+  // An array index in a key is padded with nulls up to its position, so a few bytes such as
+  // {"[200000000]":1} used to allocate hundreds of millions of elements. The nulls added during one
+  // unflattening are capped by the total length of its keys plus this allowance: every element of
+  // a flattened array has a key of its own, while sparse handwritten keys still get some room
+  private static final int ARRAY_PADDING_ALLOWANCE = 10_000;
+
+  private static final class ArrayPaddingBudget {
+    private long remaining = ARRAY_PADDING_ALLOWANCE;
+  }
 
   private static final Pattern naturalNumberPattern = Pattern.compile("\\d+");
   private static final Pattern illegalSeparatorPattern = Pattern.compile("[\"\\s]");
@@ -364,9 +376,32 @@ public final class JsonUnflattener {
    * @return a JSON string of nested objects
    */
   public String unflatten() {
+    // Objects inside a kept array are unflattened again for every part of the key holding them, so
+    // the allowance is measured once over every key of the whole input
+    ArrayPaddingBudget budget = new ArrayPaddingBudget();
+    Deque<JsonValueCore<?>> pending = new ArrayDeque<>();
+    pending.push(root);
+    while (!pending.isEmpty()) {
+      JsonValueCore<?> value = pending.pop();
+      if (value.isObject()) {
+        JsonObjectCore<?> obj = value.asObject();
+        Iterator<String> names = obj.names();
+        while (names.hasNext()) {
+          String name = names.next();
+          budget.remaining += name.length();
+          pending.push(obj.get(name));
+        }
+      } else if (value.isArray()) {
+        value.asArray().forEach(pending::push);
+      }
+    }
+    return unflatten(budget);
+  }
+
+  private String unflatten(ArrayPaddingBudget budget) {
     StringWriter sw = new StringWriter();
     if (root.isArray()) {
-      JsonArrayCore<?> unflattenedArray = unflattenArray(root.asArray());
+      JsonArrayCore<?> unflattenedArray = unflattenArray(root.asArray(), budget);
       sw.append(writeByConfig(unflattenedArray.asValue()));
       return sw.toString();
     }
@@ -393,14 +428,14 @@ public final class JsonUnflattener {
 
         if (objKey != null ^ aryIdx != null) {
           if (isJsonArray(keyPart)) {
-            currentVal = findOrCreateJsonArray(currentVal, objKey, aryIdx).asValue();
+            currentVal = findOrCreateJsonArray(currentVal, objKey, aryIdx, budget).asValue();
             objKey = null;
             aryIdx = extractIndex(keyPart);
           } else { // JSON object
             if (flattened.get(key).isArray()) { // KEEP_ARRAYS mode
-              flattened.set(key, unflattenArray(flattened.get(key).asArray()));
+              flattened.set(key, unflattenArray(flattened.get(key).asArray(), budget));
             }
-            currentVal = findOrCreateJsonObject(currentVal, objKey, aryIdx).asValue();
+            currentVal = findOrCreateJsonObject(currentVal, objKey, aryIdx, budget).asValue();
             objKey = extractKey(keyPart);
             aryIdx = null;
           }
@@ -419,7 +454,7 @@ public final class JsonUnflattener {
         if (unflattened == null) unflattened = currentVal;
       }
 
-      setUnflattenedValue(flattened, key, currentVal, objKey, aryIdx);
+      setUnflattenedValue(flattened, key, currentVal, objKey, aryIdx, budget);
     }
 
     sw.append(writeByConfig(unflattened));
@@ -442,15 +477,15 @@ public final class JsonUnflattener {
     }
   }
 
-  private JsonArrayCore<?> unflattenArray(JsonArrayCore<?> array) {
+  private JsonArrayCore<?> unflattenArray(JsonArrayCore<?> array, ArrayPaddingBudget budget) {
     JsonArrayCore<?> unflattenArray = jsonCore.parse("[]").asArray();
 
     for (JsonValueCore<?> value : array) {
       if (value.isArray()) {
-        unflattenArray.add(unflattenArray(value.asArray()));
+        unflattenArray.add(unflattenArray(value.asArray(), budget));
       } else if (value.isObject()) {
         JsonValueCore<?> obj;
-        obj = jsonCore.parse(newJsonUnflattener(value).unflatten());
+        obj = jsonCore.parse(newJsonUnflattener(value).unflatten(budget));
         unflattenArray.add(obj);
       } else {
         unflattenArray.add(value);
@@ -483,7 +518,7 @@ public final class JsonUnflattener {
   }
 
   private JsonArrayCore<?> findOrCreateJsonArray(JsonValueCore<?> currentVal, String objKey,
-      Integer aryIdx) {
+      Integer aryIdx, ArrayPaddingBudget budget) {
     if (objKey != null) {
       JsonObjectCore<?> jsonObj = currentVal.asObject();
 
@@ -500,7 +535,7 @@ public final class JsonUnflattener {
 
       if (jsonAry.size() <= aryIdx || jsonAry.get(aryIdx).isNull()) {
         JsonArrayCore<?> ary = jsonCore.parse("[]").asArray();
-        assureJsonArraySize(jsonAry, aryIdx);
+        assureJsonArraySize(jsonAry, aryIdx, budget);
         jsonAry.set(aryIdx, ary);
 
         return ary;
@@ -511,7 +546,7 @@ public final class JsonUnflattener {
   }
 
   private JsonObjectCore<?> findOrCreateJsonObject(JsonValueCore<?> currentVal, String objKey,
-      Integer aryIdx) {
+      Integer aryIdx, ArrayPaddingBudget budget) {
     if (objKey != null) {
       JsonObjectCore<?> jsonObj = currentVal.asObject();
 
@@ -528,7 +563,7 @@ public final class JsonUnflattener {
 
       if (jsonAry.size() <= aryIdx || jsonAry.get(aryIdx).isNull()) {
         JsonObjectCore<?> obj = jsonCore.parse("{}").asObject();
-        assureJsonArraySize(jsonAry, aryIdx);
+        assureJsonArraySize(jsonAry, aryIdx, budget);
         jsonAry.set(aryIdx, obj);
 
         return obj;
@@ -539,25 +574,32 @@ public final class JsonUnflattener {
   }
 
   private void setUnflattenedValue(JsonObjectCore<?> flattened, String key,
-      JsonValueCore<?> currentVal, String objKey, Integer aryIdx) {
+      JsonValueCore<?> currentVal, String objKey, Integer aryIdx, ArrayPaddingBudget budget) {
     JsonValueCore<?> val = flattened.get(key);
     if (objKey != null) {
       if (val.isArray()) {
         JsonArrayCore<?> jsonArray = jsonCore.parse("[]").asArray();
         for (JsonValueCore<?> arrayVal : val.asArray()) {
-          jsonArray.add(parseJson(newJsonUnflattener(arrayVal).unflatten()));
+          jsonArray.add(parseJson(newJsonUnflattener(arrayVal).unflatten(budget)));
         }
         currentVal.asObject().set(objKey, jsonArray);
       } else {
         currentVal.asObject().set(objKey, val);
       }
     } else { // aryIdx != null
-      assureJsonArraySize(currentVal.asArray(), aryIdx);
+      assureJsonArraySize(currentVal.asArray(), aryIdx, budget);
       currentVal.asArray().set(aryIdx, val);
     }
   }
 
-  private void assureJsonArraySize(JsonArrayCore<?> jsonArray, Integer index) {
+  private void assureJsonArraySize(JsonArrayCore<?> jsonArray, Integer index,
+      ArrayPaddingBudget budget) {
+    long padding = (long) index - jsonArray.size() + 1;
+    if (padding <= 0) return;
+    isTrue(padding <= budget.remaining, "Array index(%d) is too large for the size of the input",
+        index);
+    budget.remaining -= padding;
+
     while (index >= jsonArray.size()) {
       jsonArray.add(jsonCore.parse("null"));
     }

@@ -21,6 +21,10 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -731,6 +735,82 @@ public class JsonUnflattenerTest {
   public void testKeyNestingDepthLimitIsPerKey() {
     String json = "{\"a" + ".a".repeat(499) + "\":1,\"b" + ".b".repeat(499) + "\":2}";
     assertDoesNotThrow(() -> new JsonUnflattener(new GsonJsonCore(), json).unflatten());
+  }
+
+  @Test
+  public void testArrayPaddingLimit() {
+    // An array index is padded with nulls up to its position, so a few bytes used to allocate an
+    // array of any size, ex: {"[200000000]":1} ran out of a 2 GB heap
+    JsonCore<?> gson = new GsonJsonCore();
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(gson, "{\"[10000000]\":1}").unflatten());
+    assertEquals("Array index(10000000) is too large for the size of the input", e.getMessage());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"[10000000]\":1}").unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(gson, "{\"[2147483647]\":1}").unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(gson, "{\"a[10000000].b\":1}").unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(gson, "{\"a.10000000\":1}").withFlattenMode(FlattenMode.MONGODB)
+            .unflatten());
+
+    // The allowance is 10000 nulls plus the total length of the keys: "[10006]" pads 10007 nulls
+    List<?> padded = (List<?>) new JsonUnflattener(gson, "{\"[10006]\":1}").unflattenAsMap()
+        .get(JsonUnflattener.ROOT);
+    assertEquals(10007, padded.size());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(gson, "{\"[10007]\":1}").unflatten());
+    assertEquals("{\"a\":[null,null,null,null,null,1]}",
+        new JsonUnflattener(gson, "{\"a[5]\":1}").unflatten());
+  }
+
+  @Test
+  public void testArrayPaddingLimitIsSharedByAllKeys() {
+    StringBuilder json = new StringBuilder("{");
+    for (int i = 0; i < 20; i++) {
+      json.append(i == 0 ? "" : ",").append("\"k").append(i).append("[999]\":1");
+    }
+    String twentyKeys = json.append('}').toString();
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(new GsonJsonCore(), twentyKeys).unflatten());
+
+    // Objects in a kept array are unflattened one by one, and they draw on the same allowance
+    String keptArray = "[{\"[6000]\":1},{\"[6000]\":1}]";
+    assertDoesNotThrow(() -> new JsonUnflattener("[{\"[6000]\":1}]").unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(keptArray).withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"a\":" + keptArray + "}")
+            .withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"a.b\":" + keptArray + "}")
+            .withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+
+    // A kept array is unflattened again for every part of its key, its keys still count once
+    String longKey = "k".repeat(3000);
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(
+            "{\"a.b.c.d.e.f\":[{\"" + longKey + "\":1}],\"z[20000]\":1}").unflatten());
+  }
+
+  @Test
+  public void testArrayPaddingLimitAcceptsLargeArraysInAnyKeyOrder() {
+    JsonUnflattener ju = new JsonUnflattener("{\"[9000]\":1}");
+    assertEquals(ju.unflatten(), ju.unflatten());
+    assertDoesNotThrow(() -> ju.unflattenAsMap());
+
+    StringBuilder sb = new StringBuilder("{\"a\":[");
+    for (int i = 0; i < 50000; i++) {
+      sb.append(i == 0 ? "" : ",").append(i % 3 == 0 ? "null" : "{\"b\":" + i + "}");
+    }
+    String json = sb.append("]}").toString();
+    Map<String, Object> flat = JsonFlattener.flattenAsMap(json);
+    Map<String, Object> reversed = new LinkedHashMap<>();
+    List<String> keys = new ArrayList<>(flat.keySet());
+    Collections.reverse(keys);
+    keys.forEach(k -> reversed.put(k, flat.get(k)));
+    assertEquals(json, JsonUnflattener.unflatten(reversed));
   }
 
 }
