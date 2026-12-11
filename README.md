@@ -102,6 +102,7 @@ System.out.println(nestedJsonWithDotKey);
 | Case | Example |
 | --- | --- |
 | In `FlattenMode.MONGODB`, an object key which looks like an array index is restored as an array, because dot notation cannot tell the field `"1"` from the index `1`; a key too large to pad as an index makes unflattening throw IllegalArgumentException | `{"a":{"1":2}}` -> `{"a.1":2}` -> `{"a":[null,2]}` |
+| A key wrapped in brackets and quotes is written as is, without escaping, and its wrapping ends at the first double quote followed by the right bracket, optionally with whitespace between them; a key containing such a sequence therefore ends early and the rest of it is read as further key parts, in every FlattenMode; `JsonFlattener` logs a warning through `System.Logger` when it writes such a key | `{"a\"].b":1}` -> `{"[\"a\"].b\"]":1}` -> `{"a":{"b\"":1}}` |
 | Flattening and unflattening must share the same settings; a different FlattenMode, separator, bracket pair or KeyTransformer produces a different structure | `{"a":{"b":1}}` -> `{"a.b":1}` -> `{"a":{"b":1}}` with separator `.`, but `{"a.b":1}` with separator `,` |
 | `ignoreReservedCharacters()` skips the key validation, which permits keys that cannot be parsed back, and it is a `JsonFlattener` option only | `{"a.b":1}` in MONGODB mode -> `{"a.b":1}` -> `{"a":{"b":1}}` |
 

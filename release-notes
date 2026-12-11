@@ -197,3 +197,4 @@ Version 0.19.1
 
 Version 0.19.2
 * Speed up unflattening: keys are now split by a hand-written scanner instead of regular expressions, cutting unflatten time by about half on typical flattened JSON
++ Log a warning through System.Logger when JsonFlattener writes a key that JsonUnflattener cannot restore, which is a key containing a double quote followed by the right bracket(ex: {"a\"].b":1} flattens to {"[\"a\"].b\"]":1}, which unflattens to {"a":{"b\"":1}})

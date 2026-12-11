@@ -21,12 +21,14 @@ import static java.util.Collections.EMPTY_MAP;
 import static org.apache.commons.lang3.Validate.isTrue;
 import java.io.IOException;
 import java.io.Reader;
+import java.lang.System.Logger.Level;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import com.github.wnameless.json.base.Jackson3JsonCore;
 import com.github.wnameless.json.base.JsonCore;
 import com.github.wnameless.json.base.JsonValueBase;
@@ -109,6 +111,7 @@ public final class JsonFlattener {
     return new JsonFlattener(json).flattenAsMap();
   }
 
+  private static final System.Logger LOGGER = System.getLogger(JsonFlattener.class.getName());
   private static final JsonCore<?> jsonCore = new Jackson3JsonCore();
   private final Deque<IndexedPeekIterator<?>> elementIters = new ArrayDeque<>();
   private final JsonValueBase<?> source;
@@ -125,6 +128,7 @@ public final class JsonFlattener {
   private boolean ignoreReservedCharacters = false;
   private Long maxTotalKeyLength = null;
   private KeyLengthBudget keyLengthBudget;
+  private UnrestorableKeys unrestorableKeys;
 
   // Every leaf repeats the whole key path, so the output can grow quadratically with the input, ex:
   // a 40 KB key over 88 KB of fields flattens to 480 million characters. Real JSON measured at most
@@ -156,6 +160,32 @@ public final class JsonFlattener {
       }
       isTrue(used <= limit, "Total length of flattened keys exceeds the maximum allowed(%d)",
           limit);
+    }
+  }
+
+  // A key wrapped as ["..."] is written as is, so a double quote followed by the right bracket
+  // inside it ends the wrapping early and JsonUnflattener restores another structure. Such keys are
+  // counted over one flattening, objects inside kept arrays included, and reported in one warning
+  private static final class UnrestorableKeys {
+    private static final int MAX_LOGGED_KEY_LENGTH = 100;
+
+    private long count;
+    private String example;
+
+    private void add(String key) {
+      if (count++ == 0) example = key;
+    }
+
+    private void warn() {
+      if (count == 0) return;
+      // The key comes from the input, so it is escaped and truncated before it reaches the log
+      String shown = example.length() > MAX_LOGGED_KEY_LENGTH
+          ? example.substring(0, MAX_LOGGED_KEY_LENGTH) + "..."
+          : example;
+      LOGGER.log(Level.WARNING,
+          () -> count + " flattened key(s) cannot be unflattened back: the key \""
+              + StringEscapeUtils.escapeJava(shown) + "\" contains a double quote followed by the"
+              + " right bracket, which ends its bracket-quoted form early");
     }
   }
 
@@ -440,15 +470,20 @@ public final class JsonFlattener {
    * @return a flattened JSON as Map
    */
   public Map<String, Object> flattenAsMap() {
-    return flattenWithBudget(null);
-  }
-
-  // Objects inside a kept array are flattened by another JsonFlattener which shares the budget
-  private Map<String, Object> flattenWithBudget(KeyLengthBudget sharedBudget) {
     if (flattenedMap != null) return flattenedMap;
 
-    keyLengthBudget =
-        sharedBudget != null ? sharedBudget : new KeyLengthBudget(source, maxTotalKeyLength);
+    UnrestorableKeys unrestorable = new UnrestorableKeys();
+    flattenWithBudget(new KeyLengthBudget(source, maxTotalKeyLength), unrestorable);
+    unrestorable.warn();
+    return flattenedMap;
+  }
+
+  // Objects inside a kept array are flattened by a new JsonFlattener which shares the budget and
+  // the count of unrestorable keys
+  private Map<String, Object> flattenWithBudget(KeyLengthBudget sharedBudget,
+      UnrestorableKeys sharedUnrestorableKeys) {
+    keyLengthBudget = sharedBudget;
+    unrestorableKeys = sharedUnrestorableKeys;
     flattenedMap = newJsonifyLinkedHashMap();
     try {
       reduceAll();
@@ -540,7 +575,7 @@ public final class JsonFlattener {
           return array;
         } else if (val.isObject()) {
           if (val.asObject().iterator().hasNext()) {
-            return newJsonFlattener(val).flattenWithBudget(keyLengthBudget);
+            return newJsonFlattener(val).flattenWithBudget(keyLengthBudget, unrestorableKeys);
           } else {
             return newJsonifyLinkedHashMap();
           }
@@ -576,6 +611,7 @@ public final class JsonFlattener {
 
     StringBuilder sb = new StringBuilder();
     boolean first = true;
+    String unrestorable = null;
 
     for (IndexedPeekIterator<?> iter : elementIters) {
       if (iter.getCurrent() instanceof Entry) {
@@ -584,6 +620,7 @@ public final class JsonFlattener {
         if (keyTrans != null) key = keyTrans.transform(key);
         // Empty string or string with reserved characters must be wrapped in double quotes
         if ((key.isEmpty() && !flattenMode.equals(MONGODB)) || hasReservedCharacters(key)) {
+          if (unrestorable == null && endsWrappingEarly(key)) unrestorable = key;
           sb.append(leftBracket);
           sb.append('"');
           sb.append(key);
@@ -603,7 +640,19 @@ public final class JsonFlattener {
       first = false;
     }
 
+    if (unrestorable != null) unrestorableKeys.add(unrestorable);
     return sb.toString();
+  }
+
+  // JsonUnflattener ends a wrapped key at the first double quote followed by optional ASCII
+  // whitespace and the right bracket, compared as a code point
+  private boolean endsWrappingEarly(String key) {
+    for (int quote = key.indexOf('"'); quote >= 0; quote = key.indexOf('"', quote + 1)) {
+      int i = quote + 1;
+      while (i < key.length() && " \t\n\u000B\f\r".indexOf(key.charAt(i)) >= 0) i++;
+      if (i < key.length() && key.codePointAt(i) == rightBracket) return true;
+    }
+    return false;
   }
 
   private <T> JsonifyArrayList<T> newJsonifyArrayList() {
