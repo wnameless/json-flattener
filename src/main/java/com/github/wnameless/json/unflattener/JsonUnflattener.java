@@ -31,7 +31,6 @@ import com.github.wnameless.json.base.JsonArrayCore;
 import com.github.wnameless.json.base.JsonCore;
 import com.github.wnameless.json.base.JsonObjectCore;
 import com.github.wnameless.json.base.JsonPrinter;
-import com.github.wnameless.json.base.JsonValueBase;
 import com.github.wnameless.json.base.JsonValueCore;
 import com.github.wnameless.json.flattener.FlattenMode;
 import com.github.wnameless.json.flattener.JsonifyLinkedHashMap;
@@ -372,11 +371,12 @@ public final class JsonUnflattener {
    * A fluent setter to limit how many levels a single key may nest, which replaces the default
    * limit of 500. A key nested deeper throws an {@link IllegalArgumentException}.<br>
    * <br>
-   * Every key part becomes one nesting level of the output. Raising the limit far enough lets
-   * recursive code overflow the stack, ex: Gson's JSON writer or the conversion to a Map at a few
-   * thousand levels. Besides, {@link #unflatten()} with Jackson 3 refuses to write more than 500
-   * levels: json-base writes Jackson 3 nodes with Jackson's default settings, so even a custom
-   * ObjectMapper cannot raise that, while {@link #unflattenAsMap()} writes no JSON.
+   * Every key part becomes one nesting level of the output. {@link #unflatten()} writes the output
+   * with the {@link JsonCore}, so the JSON library's own limits apply as well, ex: Jackson 3 writes
+   * at most 500 levels unless the ObjectMapper of a {@link Jackson3JsonCore} raises its
+   * StreamWriteConstraints, while {@link #unflattenAsMap()} writes no JSON. JSON writers and the
+   * conversion to a Map are recursive, so how deep they reach also depends on the thread stack
+   * size; raising the limit far enough ends in a {@link StackOverflowError}.
    * 
    * @param maxNestingDepth the maximum number of parts in a key, at least 1
    * @return this {@link JsonUnflattener}
@@ -408,12 +408,14 @@ public final class JsonUnflattener {
     return this;
   }
 
-  private String writeByConfig(JsonValueBase<?> jsonValue) {
+  // Written by the JsonCore, so the settings it was built with, such as an ObjectMapper's nesting
+  // limit, apply to the output as well; those settings may indent it, hence the minimal print
+  private String writeByConfig(JsonValueCore<?> jsonValue) {
     switch (printMode) {
       case PRETTY:
-        return JsonPrinter.prettyPrint(jsonValue.toJson());
+        return JsonPrinter.prettyPrint(jsonCore.toJson(jsonValue));
       default:
-        return jsonValue.toJson();
+        return JsonPrinter.minimalPrint(jsonCore.toJson(jsonValue));
     }
   }
 

@@ -74,7 +74,7 @@ public class JsonifyLinkedHashMap<K, V> extends LinkedHashMap<K, V> {
       } else if (mem.getValue() instanceof Map) {
         sb.append(new JsonifyLinkedHashMap<>((Map<?, ?>) mem.getValue()));
       } else {
-        sb.append(mem.getValue());
+        sb.append(JsonifyArrayList.jsonifyScalar(mem.getValue()));
       }
       sb.append(',');
     }

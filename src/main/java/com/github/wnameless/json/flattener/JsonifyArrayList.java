@@ -54,6 +54,13 @@ public class JsonifyArrayList<E> extends ArrayList<E> {
     }
   }
 
+  // JSON has no literal for a non-finite number, so it is written as a string, as Jackson does
+  static String jsonifyScalar(Object value) {
+    boolean nonFinite = (value instanceof Double d && !Double.isFinite(d))
+        || (value instanceof Float f && !Float.isFinite(f));
+    return nonFinite ? "\"" + value + "\"" : String.valueOf(value);
+  }
+
   @Override
   public String toString() {
     StringBuilder sb = new StringBuilder();
@@ -68,7 +75,7 @@ public class JsonifyArrayList<E> extends ArrayList<E> {
       } else if (e instanceof Map) {
         sb.append(new JsonifyLinkedHashMap<>((Map<?, ?>) e));
       } else {
-        sb.append(e);
+        sb.append(jsonifyScalar(e));
       }
       sb.append(',');
     }

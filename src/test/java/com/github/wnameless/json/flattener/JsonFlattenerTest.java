@@ -762,6 +762,31 @@ public class JsonFlattenerTest {
   }
 
   @Test
+  public void testNonFiniteNumbersAreWrittenAsStrings() {
+    // Jackson parses a number beyond the double range as an infinite double, and JSON has no
+    // literal for it, so the flattened JSON used to read {"a":Infinity}
+    assertEquals("{\"a\":\"Infinity\"}", new JsonFlattener("{\"a\":1e400}").flatten());
+    assertEquals("{\"a\":\"-Infinity\"}", new JsonFlattener("{\"a\":-1e400}").flatten());
+    assertEquals("{\"[0]\":\"Infinity\",\"[1]\":1}", new JsonFlattener("[1e400,1]").flatten());
+    assertEquals("\"Infinity\"", new JsonFlattener("1e400").flatten());
+    assertEquals("{\"a\":[\"Infinity\",\"-Infinity\"]}", new JsonFlattener("{\"a\":[1e400,-1e400]}")
+        .withFlattenMode(FlattenMode.KEEP_ARRAYS).flatten());
+    assertEquals(Double.POSITIVE_INFINITY, new JsonFlattener("{\"a\":1e400}").flattenAsMap().get("a"));
+
+    JsonifyLinkedHashMap<String, Object> map = new JsonifyLinkedHashMap<>();
+    map.put("d", Double.NaN);
+    map.put("f", Float.NEGATIVE_INFINITY);
+    map.put("g", Float.MAX_VALUE);
+    map.put("n", null);
+    assertEquals("{\"d\":\"NaN\",\"f\":\"-Infinity\",\"g\":3.4028235E38,\"n\":null}", map.toString());
+    JsonifyArrayList<Object> list = new JsonifyArrayList<>();
+    list.add(Double.POSITIVE_INFINITY);
+    list.add(Float.NaN);
+    list.add(1.5);
+    assertEquals("[\"Infinity\",\"NaN\",1.5]", list.toString());
+  }
+
+  @Test
   public void testFailedFlatteningIsNotCached() {
     // A failure used to leave a partial map behind, which the next call returned as the result
     JsonFlattener jf =

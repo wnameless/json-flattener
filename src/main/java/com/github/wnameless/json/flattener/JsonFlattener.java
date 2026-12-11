@@ -430,7 +430,7 @@ public final class JsonFlattener {
       JsonifyArrayList<?> list = (JsonifyArrayList<?>) obj;
       return list.toString(printMode);
     } else {
-      return obj.toString();
+      return JsonifyArrayList.jsonifyScalar(obj);
     }
   }
 

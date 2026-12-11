@@ -36,9 +36,13 @@ import com.github.wnameless.json.flattener.JsonFlattener;
 import com.github.wnameless.json.flattener.KeyTransformer;
 import com.github.wnameless.json.flattener.PrintMode;
 import com.google.common.io.Resources;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.StreamWriteConstraints;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 public class JsonUnflattenerTest {
@@ -878,6 +882,40 @@ public class JsonUnflattenerTest {
     assertThrows(IllegalArgumentException.class, () -> new JsonUnflattener(gson, deep).unflatten());
     assertEquals("{\"a\":".repeat(600) + "1" + "}".repeat(600),
         new JsonUnflattener(gson, deep).withMaxNestingDepth(600).unflatten());
+  }
+
+  @Test
+  public void testOutputIsWrittenByJsonCore() {
+    // The output is written with the ObjectMapper of the JsonCore, so a raised nesting limit applies
+    JsonFactory factory = JsonFactory.builder()
+        .streamWriteConstraints(StreamWriteConstraints.builder().maxNestingDepth(1000).build())
+        .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(1000).build())
+        .build();
+    JsonCore<?> raised = new Jackson3JsonCore(JsonMapper.builder(factory).build());
+    String deep = "{\"a" + ".a".repeat(599) + "\":1}";
+    assertEquals("{\"a\":".repeat(600) + "1" + "}".repeat(600),
+        new JsonUnflattener(raised, deep).withMaxNestingDepth(600).unflatten());
+    assertThrows(RuntimeException.class,
+        () -> new JsonUnflattener(deep).withMaxNestingDepth(600).unflatten());
+
+    // PrintMode.MINIMAL stays minimal when the ObjectMapper indents
+    JsonCore<?> indenting =
+        new Jackson3JsonCore(JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build());
+    assertEquals("{\"a\":{\"b\":\"c d\"}}",
+        new JsonUnflattener(indenting, "{\"a.b\":\"c d\"}").unflatten());
+    assertEquals(
+        new JsonUnflattener("{\"a.b\":\"c d\"}").withPrintMode(PrintMode.PRETTY).unflatten(),
+        new JsonUnflattener(indenting, "{\"a.b\":\"c d\"}").withPrintMode(PrintMode.PRETTY)
+            .unflatten());
+  }
+
+  @Test
+  public void testNonFiniteNumbersRoundTrip() {
+    Map<String, Object> flattened = JsonFlattener.flattenAsMap("{\"a\":{\"b\":1e400}}");
+    assertEquals(Double.POSITIVE_INFINITY, flattened.get("a.b"));
+    assertEquals("{\"a\":{\"b\":\"Infinity\"}}", JsonUnflattener.unflatten(flattened));
+    assertEquals(Double.POSITIVE_INFINITY,
+        ((Map<?, ?>) JsonUnflattener.unflattenAsMap("{\"a.b\":1e400}").get("a")).get("b"));
   }
 
   @Test
