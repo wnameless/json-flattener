@@ -15,7 +15,6 @@
  */
 package com.github.wnameless.json.flattener;
 
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.apache.commons.text.translate.CharSequenceTranslator;
@@ -58,30 +57,7 @@ public class JsonifyLinkedHashMap<K, V> extends LinkedHashMap<K, V> {
 
   @Override
   public String toString() {
-    StringBuilder sb = new StringBuilder();
-    sb.append('{');
-    for (Map.Entry<K, V> mem : entrySet()) {
-      sb.append('"');
-      sb.append(translator.translate((String) mem.getKey()));
-      sb.append('"');
-      sb.append(':');
-      if (mem.getValue() instanceof String) {
-        sb.append('"');
-        sb.append(translator.translate((String) mem.getValue()));
-        sb.append('"');
-      } else if (mem.getValue() instanceof Collection) {
-        sb.append(new JsonifyArrayList<>((Collection<?>) mem.getValue()));
-      } else if (mem.getValue() instanceof Map) {
-        sb.append(new JsonifyLinkedHashMap<>((Map<?, ?>) mem.getValue()));
-      } else {
-        sb.append(JsonifyArrayList.jsonifyScalar(mem.getValue()));
-      }
-      sb.append(',');
-    }
-    if (sb.length() > 1) sb.setLength(sb.length() - 1);
-    sb.append('}');
-
-    return sb.toString();
+    return JsonifyWriter.jsonify(this, translator);
   }
 
 }

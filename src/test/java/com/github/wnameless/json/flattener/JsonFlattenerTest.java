@@ -762,6 +762,53 @@ public class JsonFlattenerTest {
   }
 
   @Test
+  public void testStringEscapePolicyAppliesInsideKeptArrays() {
+    // Values below the top level used to be escaped by the default policy, whatever was configured
+    for (FlattenMode mode : new FlattenMode[] {FlattenMode.KEEP_ARRAYS,
+        FlattenMode.KEEP_PRIMITIVE_ARRAYS}) {
+      assertEquals("{\"abc.def\":[\"\\u592A\\u6975\\/\"]}",
+          new JsonFlattener("{\"abc\":{\"def\":[\"太極/\"]}}").withFlattenMode(mode)
+              .withStringEscapePolicy(StringEscapePolicy.ALL).flatten());
+    }
+    assertEquals("{\"a\":[{\"b\":\"\\u592A\\u6975\",\"c\":[\"\\u2028\"]}]}",
+        new JsonFlattener("{\"a\":[{\"b\":\"太極\",\"c\":[\"\u2028\"]}]}")
+            .withFlattenMode(FlattenMode.KEEP_ARRAYS)
+            .withStringEscapePolicy(StringEscapePolicy.ALL).flatten());
+    assertEquals("[[\"\\u592A\\u6975\"]]", new JsonFlattener("[[\"太極\"]]")
+        .withFlattenMode(FlattenMode.KEEP_ARRAYS).withStringEscapePolicy(StringEscapePolicy.ALL)
+        .flatten());
+
+    // A custom policy reaches every level as well, ex: one escaping '<' to embed JSON in HTML
+    CharSequenceTranslatorFactory noLessThan = () -> new org.apache.commons.text.translate.AggregateTranslator(
+        StringEscapePolicy.DEFAULT.getCharSequenceTranslator(),
+        new org.apache.commons.text.translate.LookupTranslator(
+            Collections.singletonMap("<", "\\u003C")));
+    assertEquals("{\"a\":[{\"b\":[\"\\u003C/x>\"]}]}",
+        new JsonFlattener("{\"a\":[{\"b\":[\"</x>\"]}]}").withFlattenMode(FlattenMode.KEEP_ARRAYS)
+            .withStringEscapePolicy(noLessThan).flatten());
+  }
+
+  @Test
+  public void testJsonifyWritersApplyTheirTranslatorToNestedValues() {
+    JsonifyLinkedHashMap<String, Object> map = new JsonifyLinkedHashMap<>();
+    map.put("太", newArrayList("極", ImmutableMap.of("兩", newArrayList("儀")), newArrayList()));
+    map.put("e", Collections.emptyMap());
+    assertEquals("{\"太\":[\"極\",{\"兩\":[\"儀\"]},[]],\"e\":{}}", map.toString());
+    map.setTranslator(StringEscapePolicy.ALL.getCharSequenceTranslator());
+    assertEquals("{\"\\u592A\":[\"\\u6975\",{\"\\u5169\":[\"\\u5100\"]},[]],\"e\":{}}",
+        map.toString());
+
+    JsonifyArrayList<Object> list = new JsonifyArrayList<>();
+    list.add(newArrayList("極"));
+    list.add(ImmutableMap.of("兩", "儀"));
+    list.setTranslator(StringEscapePolicy.ALL.getCharSequenceTranslator());
+    assertEquals("[[\"\\u6975\"],{\"\\u5169\":\"\\u5100\"}]", list.toString());
+
+    // The copy constructors are public API, though nested values no longer go through them
+    assertEquals("[\"a\",1,null]", new JsonifyArrayList<>(newArrayList("a", 1, null)).toString());
+  }
+
+  @Test
   public void testNonFiniteNumbersAreWrittenAsStrings() {
     // Jackson parses a number beyond the double range as an infinite double, and JSON has no
     // literal for it, so the flattened JSON used to read {"a":Infinity}

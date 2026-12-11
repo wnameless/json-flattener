@@ -190,3 +190,6 @@ Version 0.19.0
 * Write non-finite numbers as strings in flattened JSON, as Jackson does, since JSON has no literal for them(ex: {"a":1e400} flattens to {"a":"Infinity"} with Jackson3JsonCore)
 * JsonUnflattener writes its output with JsonCore#toJson, so the settings of a custom ObjectMapper apply, such as a raised nesting limit in StreamWriteConstraints, while PrintMode.MINIMAL output stays minimal even when the ObjectMapper indents
 * Upgrade jackson-databind to 3.3.0, the version json-base 3.1.0 is built with
+
+Version 0.19.1
+* Fix the StringEscapePolicy not applying to strings inside kept arrays in KEEP_ARRAYS and KEEP_PRIMITIVE_ARRAYS modes, nested values were always escaped by StringEscapePolicy.DEFAULT(ex: {"a":["太極"]} with StringEscapePolicy.ALL flattened to {"a":["太極"]} instead of {"a":["\u592A\u6975"]})

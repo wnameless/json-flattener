@@ -17,7 +17,6 @@ package com.github.wnameless.json.flattener;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Map;
 import org.apache.commons.text.translate.CharSequenceTranslator;
 import com.github.wnameless.json.base.JsonPrinter;
 
@@ -54,35 +53,9 @@ public class JsonifyArrayList<E> extends ArrayList<E> {
     }
   }
 
-  // JSON has no literal for a non-finite number, so it is written as a string, as Jackson does
-  static String jsonifyScalar(Object value) {
-    boolean nonFinite = (value instanceof Double d && !Double.isFinite(d))
-        || (value instanceof Float f && !Float.isFinite(f));
-    return nonFinite ? "\"" + value + "\"" : String.valueOf(value);
-  }
-
   @Override
   public String toString() {
-    StringBuilder sb = new StringBuilder();
-    sb.append('[');
-    for (E e : this) {
-      if (e instanceof String) {
-        sb.append('"');
-        sb.append(translator.translate((String) e));
-        sb.append('"');
-      } else if (e instanceof Collection) {
-        sb.append(new JsonifyArrayList<>((Collection<?>) e));
-      } else if (e instanceof Map) {
-        sb.append(new JsonifyLinkedHashMap<>((Map<?, ?>) e));
-      } else {
-        sb.append(jsonifyScalar(e));
-      }
-      sb.append(',');
-    }
-    if (sb.length() > 1) sb.setLength(sb.length() - 1);
-    sb.append(']');
-
-    return sb.toString();
+    return JsonifyWriter.jsonify(this, translator);
   }
 
 }
