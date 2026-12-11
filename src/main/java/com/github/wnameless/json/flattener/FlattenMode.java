@@ -35,7 +35,25 @@ public enum FlattenMode {
   KEEP_ARRAYS,
 
   /**
-   * Conforms to MongoDB dot.notation to update also nested documents.
+   * Flattens every object in the dot notation of MongoDB, which can address fields of nested
+   * documents, ex: in an update.
+   * <p>
+   * An array index becomes a key part of its own, preceded by the separator instead of being
+   * wrapped in brackets, ex: <code>{"a":[1,{"b":2}]}</code> flattens to
+   * <code>{"a.0":1,"a.1.b":2}</code>. MongoDB rules apply to object keys as well:
+   * <ul>
+   * <li>A key containing the separator throws IllegalArgumentException, unless
+   * {@link JsonFlattener#ignoreReservedCharacters()} is set.</li>
+   * <li>An empty key is written as is, ex: <code>{"a":{"":1}}</code> flattens to
+   * <code>{"a.":1}</code>.</li>
+   * </ul>
+   * A key containing the left or right bracket is still wrapped in brackets and double quotes, as
+   * in {@link #NORMAL}.
+   * <p>
+   * Dot notation cannot tell an object key which looks like an array index from the index itself,
+   * so {@link com.github.wnameless.json.unflattener.JsonUnflattener} restores such a key as an
+   * array, ex: <code>{"a":{"1":2}}</code> flattens to <code>{"a.1":2}</code>, which unflattens to
+   * <code>{"a":[null,2]}</code>.
    */
   MONGODB,
 
