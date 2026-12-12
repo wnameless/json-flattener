@@ -416,14 +416,14 @@ public final class JsonUnflattener {
 
         if (objKey != null ^ aryIdx != null) {
           if (isJsonArray(keyPart)) {
-            currentVal = findOrCreateJsonArray(currentVal, objKey, aryIdx, budget).asValue();
+            currentVal = findOrCreateJsonArray(key, currentVal, objKey, aryIdx, budget).asValue();
             objKey = null;
             aryIdx = extractIndex(keyPart);
           } else { // JSON object
             if (flattened.get(key).isArray()) { // KEEP_ARRAYS mode
               flattened.set(key, unflattenArray(flattened.get(key).asArray(), budget));
             }
-            currentVal = findOrCreateJsonObject(currentVal, objKey, aryIdx, budget).asValue();
+            currentVal = findOrCreateJsonObject(key, currentVal, objKey, aryIdx, budget).asValue();
             objKey = extractKey(keyPart);
             aryIdx = null;
           }
@@ -500,10 +500,10 @@ public final class JsonUnflattener {
         || (flattenMode.equals(MONGODB) && KeyTokenizer.isNaturalNumber(keyPart));
   }
 
-  private JsonArrayCore<?> findOrCreateJsonArray(JsonValueCore<?> currentVal, String objKey,
-      Integer aryIdx, ArrayPaddingBudget budget) {
+  private JsonArrayCore<?> findOrCreateJsonArray(String key, JsonValueCore<?> currentVal,
+      String objKey, Integer aryIdx, ArrayPaddingBudget budget) {
     if (objKey != null) {
-      JsonObjectCore<?> jsonObj = currentVal.asObject();
+      JsonObjectCore<?> jsonObj = objectOnPath(key, currentVal);
 
       if (jsonObj.get(objKey) == null) {
         JsonArrayCore<?> ary = jsonCore.parse("[]").asArray();
@@ -512,9 +512,9 @@ public final class JsonUnflattener {
         return ary;
       }
 
-      return jsonObj.get(objKey).asArray();
+      return arrayOnPath(key, jsonObj.get(objKey));
     } else { // aryIdx != null
-      JsonArrayCore<?> jsonAry = currentVal.asArray();
+      JsonArrayCore<?> jsonAry = arrayOnPath(key, currentVal);
 
       if (jsonAry.size() <= aryIdx || jsonAry.get(aryIdx).isNull()) {
         JsonArrayCore<?> ary = jsonCore.parse("[]").asArray();
@@ -524,14 +524,14 @@ public final class JsonUnflattener {
         return ary;
       }
 
-      return jsonAry.get(aryIdx).asArray();
+      return arrayOnPath(key, jsonAry.get(aryIdx));
     }
   }
 
-  private JsonObjectCore<?> findOrCreateJsonObject(JsonValueCore<?> currentVal, String objKey,
-      Integer aryIdx, ArrayPaddingBudget budget) {
+  private JsonObjectCore<?> findOrCreateJsonObject(String key, JsonValueCore<?> currentVal,
+      String objKey, Integer aryIdx, ArrayPaddingBudget budget) {
     if (objKey != null) {
-      JsonObjectCore<?> jsonObj = currentVal.asObject();
+      JsonObjectCore<?> jsonObj = objectOnPath(key, currentVal);
 
       if (jsonObj.get(objKey) == null) {
         JsonObjectCore<?> obj = jsonCore.parse("{}").asObject();
@@ -540,9 +540,9 @@ public final class JsonUnflattener {
         return obj;
       }
 
-      return jsonObj.get(objKey).asObject();
+      return objectOnPath(key, jsonObj.get(objKey));
     } else { // aryIdx != null
-      JsonArrayCore<?> jsonAry = currentVal.asArray();
+      JsonArrayCore<?> jsonAry = arrayOnPath(key, currentVal);
 
       if (jsonAry.size() <= aryIdx || jsonAry.get(aryIdx).isNull()) {
         JsonObjectCore<?> obj = jsonCore.parse("{}").asObject();
@@ -552,8 +552,32 @@ public final class JsonUnflattener {
         return obj;
       }
 
-      return jsonAry.get(aryIdx).asObject();
+      return objectOnPath(key, jsonAry.get(aryIdx));
     }
+  }
+
+  // A key walks through objects and arrays which earlier keys have created. When an earlier key has
+  // put something else on its path, ex: "a.b" holds a string where "a.b.c" needs an object, the two
+  // keys conflict and no JSON can hold both. JsonFlattener never writes such keys, but hand-made
+  // input can contain them, and casting the value would throw whatever the JSON library throws
+  private JsonObjectCore<?> objectOnPath(String key, JsonValueCore<?> value) {
+    isTrue(value.isObject(),
+        "Key(%s) conflicts with another key: it needs an object where another key has put %s", key,
+        kindOf(value));
+    return value.asObject();
+  }
+
+  private JsonArrayCore<?> arrayOnPath(String key, JsonValueCore<?> value) {
+    isTrue(value.isArray(),
+        "Key(%s) conflicts with another key: it needs an array where another key has put %s", key,
+        kindOf(value));
+    return value.asArray();
+  }
+
+  private static String kindOf(JsonValueCore<?> value) {
+    if (value.isObject()) return "an object";
+    if (value.isArray()) return "an array";
+    return "a value";
   }
 
   private void setUnflattenedValue(JsonObjectCore<?> flattened, String key,
@@ -565,13 +589,15 @@ public final class JsonUnflattener {
         for (JsonValueCore<?> arrayVal : val.asArray()) {
           jsonArray.add(newJsonUnflattener(arrayVal).unflattenToValue(budget));
         }
-        currentVal.asObject().set(objKey, jsonArray);
+        objectOnPath(key, currentVal).set(objKey, jsonArray);
       } else {
-        currentVal.asObject().set(objKey, val);
+        objectOnPath(key, currentVal).set(objKey, val);
       }
     } else { // aryIdx != null
-      assureJsonArraySize(currentVal.asArray(), aryIdx, budget);
-      currentVal.asArray().set(aryIdx, val);
+      // Kept as two calls: JakartaJsonCore returns a new copy from every asArray(), so one shared
+      // copy would change what it unflattens to, not only which exception it throws
+      assureJsonArraySize(arrayOnPath(key, currentVal), aryIdx, budget);
+      arrayOnPath(key, currentVal).set(aryIdx, val);
     }
   }
 

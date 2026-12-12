@@ -942,4 +942,64 @@ public class JsonUnflattenerTest {
         () -> new JsonUnflattener(deeper).withMaxNestingDepth(600).unflattenAsMap());
   }
 
+  private static void assertConflict(String json, String message) {
+    for (JsonCore<?> core : List.of(new Jackson3JsonCore(), new GsonJsonCore())) {
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+          () -> new JsonUnflattener(core, json).unflatten());
+      assertEquals(message, e.getMessage());
+      assertThrows(IllegalArgumentException.class,
+          () -> new JsonUnflattener(core, json).unflattenAsMap());
+    }
+  }
+
+  // Keys which put different things on the same path cannot come from JsonFlattener, but
+  // hand-made input can hold them, ex: a spreadsheet with both "a.b" and "a.b.c" (issue #94).
+  // Each JSON library used to throw its own exception from a cast, which named no key
+  @Test
+  public void testConflictingKeysThrowIllegalArgumentException() {
+    String conflict =
+        "Key(%s) conflicts with another key: it needs %s where another key has put %s";
+
+    assertConflict("{\"a.b\":\"title\",\"a.b.c\":\"fieldName\"}",
+        String.format(conflict, "a.b.c", "an object", "a value"));
+    Map<String, Object> map = new LinkedHashMap<>();
+    map.put("a.b", "title");
+    map.put("a.b.c", "fieldName");
+    assertThrows(IllegalArgumentException.class, () -> JsonUnflattener.unflattenAsMap(map));
+
+    // Every place a key walks through: an object or an array, found under a key or an index
+    assertConflict("{\"[0]\":1,\"a[0]\":2}",
+        String.format(conflict, "a[0]", "an object", "an array"));
+    assertConflict("{\"a\":1,\"a[0]\":2}", String.format(conflict, "a[0]", "an array", "a value"));
+    assertConflict("{\"a.b\":1,\"a[0]\":2}",
+        String.format(conflict, "a[0]", "an array", "an object"));
+    assertConflict("{\"a\":1,\"[0][0]\":2}",
+        String.format(conflict, "[0][0]", "an array", "an object"));
+    assertConflict("{\"[0]\":1,\"[0][0]\":2}",
+        String.format(conflict, "[0][0]", "an array", "a value"));
+    assertConflict("{\"[0]\":1,\"a.b\":2}",
+        String.format(conflict, "a.b", "an object", "an array"));
+    assertConflict("{\"a[0]\":1,\"a.b\":2}",
+        String.format(conflict, "a.b", "an object", "an array"));
+    assertConflict("{\"a\":1,\"[0].b\":2}",
+        String.format(conflict, "[0].b", "an array", "an object"));
+    assertConflict("{\"[0]\":1,\"[0].b\":2}",
+        String.format(conflict, "[0].b", "an object", "a value"));
+    assertConflict("{\"[0]\":1,\"a\":2}", String.format(conflict, "a", "an object", "an array"));
+    assertConflict("{\"a\":1,\"[0]\":2}", String.format(conflict, "[0]", "an array", "an object"));
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"[0]\":1,\"a\":[2]}")
+            .withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+    assertEquals(String.format(conflict, "a", "an object", "an array"), e.getMessage());
+    e = assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener("{\"a.b\":1,\"a.0\":2}").withFlattenMode(FlattenMode.MONGODB)
+            .unflatten());
+    assertEquals(String.format(conflict, "a.0", "an array", "an object"), e.getMessage());
+
+    // Only the exception changes: in the other order the later value still replaces the earlier
+    assertEquals("{\"a\":{\"b\":\"title\"}}",
+        JsonUnflattener.unflatten("{\"a.b.c\":\"fieldName\",\"a.b\":\"title\"}"));
+    assertEquals("{\"a\":1}", JsonUnflattener.unflatten("{\"a[0]\":2,\"a\":1}"));
+  }
+
 }
