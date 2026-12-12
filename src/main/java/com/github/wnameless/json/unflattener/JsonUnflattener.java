@@ -407,7 +407,6 @@ public final class JsonUnflattener {
       String objKey = null;
       Integer aryIdx = null;
       int depth = 0;
-      Deque<PathStep> path = new ArrayDeque<>();
 
       KeyTokenizer keyParts =
           new KeyTokenizer(key, flattenMode.equals(MONGODB), separator, leftBracket, rightBracket);
@@ -416,16 +415,15 @@ public final class JsonUnflattener {
             maxNestingDepth);
 
         if (objKey != null ^ aryIdx != null) {
-          path.push(new PathStep(currentVal, objKey, aryIdx));
           if (isJsonArray(keyPart)) {
-            currentVal = findOrCreateJsonArray(key, currentVal, objKey, aryIdx, budget);
+            currentVal = findOrCreateJsonArray(key, currentVal, objKey, aryIdx, budget).asValue();
             objKey = null;
             aryIdx = extractIndex(keyPart);
           } else { // JSON object
             if (flattened.get(key).isArray()) { // KEEP_ARRAYS mode
               flattened.set(key, unflattenArray(flattened.get(key).asArray(), budget));
             }
-            currentVal = findOrCreateJsonObject(key, currentVal, objKey, aryIdx, budget);
+            currentVal = findOrCreateJsonObject(key, currentVal, objKey, aryIdx, budget).asValue();
             objKey = extractKey(keyPart);
             aryIdx = null;
           }
@@ -434,10 +432,10 @@ public final class JsonUnflattener {
         if (objKey == null && aryIdx == null) {
           if (isJsonArray(keyPart)) {
             aryIdx = extractIndex(keyPart);
-            if (currentVal == null) currentVal = jsonCore.parse("[]").asArray();
+            if (currentVal == null) currentVal = jsonCore.parse("[]").asValue();
           } else { // JSON object
             objKey = extractKey(keyPart);
-            if (currentVal == null) currentVal = jsonCore.parse("{}").asObject();
+            if (currentVal == null) currentVal = jsonCore.parse("{}").asValue();
           }
         }
 
@@ -445,28 +443,9 @@ public final class JsonUnflattener {
       }
 
       setUnflattenedValue(flattened, key, currentVal, objKey, aryIdx, budget);
-      putBack(path, currentVal);
     }
 
-    return unflattened.asValue();
-  }
-
-  // A container on the path of a key, and the slot in it which holds the next container
-  private record PathStep(JsonValueCore<?> container, String objKey, Integer aryIdx) {}
-
-  // The containers on a key's path are kept as the objects and arrays themselves, and each one is
-  // put back into its parent once the key is set. json-base does not promise that a container taken
-  // out of its parent shares its changes with it: JakartaJsonCore hands out a copy, because Jakarta
-  // JSON values are immutable. With the other cores this puts a node back where it already is
-  private static void putBack(Deque<PathStep> path, JsonValueCore<?> child) {
-    for (PathStep step : path) {
-      if (step.objKey() != null) {
-        step.container().asObject().set(step.objKey(), child);
-      } else {
-        step.container().asArray().set(step.aryIdx(), child);
-      }
-      child = step.container();
-    }
+    return unflattened;
   }
 
   /**
@@ -615,9 +594,10 @@ public final class JsonUnflattener {
         objectOnPath(key, currentVal).set(objKey, val);
       }
     } else { // aryIdx != null
-      JsonArrayCore<?> jsonAry = arrayOnPath(key, currentVal);
-      assureJsonArraySize(jsonAry, aryIdx, budget);
-      jsonAry.set(aryIdx, val);
+      // Kept as two calls: JakartaJsonCore returns a new copy from every asArray(), so one shared
+      // copy would change what it unflattens to, not only which exception it throws
+      assureJsonArraySize(arrayOnPath(key, currentVal), aryIdx, budget);
+      arrayOnPath(key, currentVal).set(aryIdx, val);
     }
   }
 

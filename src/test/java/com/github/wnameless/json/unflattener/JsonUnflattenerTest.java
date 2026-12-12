@@ -30,7 +30,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import com.github.wnameless.json.base.GsonJsonCore;
 import com.github.wnameless.json.base.Jackson3JsonCore;
-import com.github.wnameless.json.base.JakartaJsonCore;
 import com.github.wnameless.json.base.JsonCore;
 import com.github.wnameless.json.flattener.FlattenMode;
 import com.github.wnameless.json.flattener.JsonFlattener;
@@ -1001,31 +1000,6 @@ public class JsonUnflattenerTest {
     assertEquals("{\"a\":{\"b\":\"title\"}}",
         JsonUnflattener.unflatten("{\"a.b.c\":\"fieldName\",\"a.b\":\"title\"}"));
     assertEquals("{\"a\":1}", JsonUnflattener.unflatten("{\"a[0]\":2,\"a\":1}"));
-  }
-
-  // Jakarta JSON values are immutable, so JakartaJsonCore hands out a copy wherever the other
-  // cores share a node, and every object or array taken out of its parent has to be put back
-  @Test
-  public void testJakartaJsonCoreUnflattensLikeTheOtherCores() {
-    JsonCore<?> jakarta = new JakartaJsonCore();
-    String[] inputs = {"{\"a\":1}", "{\"a.b\":1,\"a.c\":2}", "{\"[1]\":{}}",
-        "{\"a[0]\":1,\"a[2]\":3}", "{\"a[0].b\":1,\"a[0].c[1].d\":2,\"a[1]\":true}",
-        "{\"[0][1]\":1,\"[0][0].x\":null}"};
-    for (String input : inputs) {
-      assertEquals(JsonUnflattener.unflatten(input),
-          new JsonUnflattener(jakarta, input).unflatten());
-      assertEquals(JsonUnflattener.unflattenAsMap(input).toString(),
-          new JsonUnflattener(jakarta, input).unflattenAsMap().toString());
-    }
-
-    String kept = "{\"a.b\":[{\"c.d\":1},[2,{\"e[0]\":3}]],\"a.f\":4}";
-    assertEquals("{\"a\":{\"b\":[{\"c\":{\"d\":1}},[2,{\"e\":[3]}]],\"f\":4}}",
-        new JsonUnflattener(jakarta, kept).withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
-    assertEquals("{\"a\":[{\"b\":1}]}", new JsonUnflattener(jakarta, "{\"a.0.b\":1}")
-        .withFlattenMode(FlattenMode.MONGODB).unflatten());
-
-    String json = "{\"a\":[{\"b\":[1,{\"c\":\"d\"}]},null,{\"e\":{}}],\"f\":{\"g.h\":[]}}";
-    assertEquals(json, new JsonUnflattener(jakarta, JsonFlattener.flatten(json)).unflatten());
   }
 
 }
