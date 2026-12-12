@@ -1,5 +1,6 @@
 ![Maven Central Version](https://img.shields.io/maven-central/v/com.github.wnameless.json/json-flattener)
 [![codecov](https://codecov.io/gh/wnameless/json-flattener/branch/master/graph/badge.svg)](https://codecov.io/gh/wnameless/json-flattener)
+[![OSS-Fuzz](https://oss-fuzz-build-logs.storage.googleapis.com/badges/json-flattener.svg)](https://github.com/google/oss-fuzz/tree/master/projects/json-flattener)
 
 json-flattener
 =============
@@ -109,6 +110,8 @@ System.out.println(nestedJsonWithDotKey);
 Because of the above, the flattened representation must not be used as a security boundary. Validating, filtering or deduplicating flattened keys and then unflattening the result is unsafe: a value may end up at a path other than the one which was inspected. Such checks belong on the JSON structure itself or on the data after unflattening.
 
 Flattening repeats the full key path for every leaf value, so the flattened output can grow quadratically with the size of the input, ex: a 128 KB JSON with one long key over many fields would flatten to nearly 500 million characters. Unflattening pads arrays with nulls up to the index in a key, so a short key such as `"[200000000]"` asks for a huge array. Both are bounded by [default size limits](#19.0.1) which ordinary JSON stays far below; raise them only for input you trust.
+
+json-flattener is continuously fuzzed by [Google OSS-Fuzz](https://github.com/google/oss-fuzz/tree/master/projects/json-flattener), which builds the `master` branch; the fuzz targets live in [`src/test/java/com/example`](src/test/java/com/example).
 
 # Feature List<a id='top'></a>
 | Name | Description | Since |
