@@ -199,3 +199,4 @@ Version 0.19.2
 * Speed up unflattening: keys are now split by a hand-written scanner instead of regular expressions, cutting unflatten time by about half on typical flattened JSON
 + Log a warning through System.Logger when JsonFlattener writes a key that JsonUnflattener cannot restore, which is a key containing a double quote followed by the right bracket(ex: {"a\"].b":1} flattens to {"[\"a\"].b\"]":1}, which unflattens to {"a":{"b\"":1}})
 * Throw IllegalArgumentException naming the key when JsonUnflattener meets keys which put different things on the same path, instead of the ClassCastException or IllegalStateException of the JSON library(ex: {"a.b":"title","a.b.c":"fieldName"})
+* Fix JsonUnflattener with JakartaJsonCore, which lost every key or threw IndexOutOfBoundsException because Jakarta JSON values cannot be changed in place(ex: {"a.b":1} unflattened to {}, {"a[0]":1} threw)
