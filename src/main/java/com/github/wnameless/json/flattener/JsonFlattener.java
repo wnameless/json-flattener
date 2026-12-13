@@ -234,6 +234,11 @@ public final class JsonFlattener {
 
   /**
    * Creates a JSON flattener by given {@link JsonValueBase}.
+   * <p>
+   * The flattener only reads the given value and never changes it, so the value may be a read-only
+   * one, ex: a view from {@link com.github.wnameless.json.base.JsonValueUtils#unmodifiableValue}.
+   * For the same reason, several threads may flatten one value at the same time, as long as nothing
+   * changes it meanwhile and its JSON library allows reading from several threads at once.
    * 
    * @param json a {@link JsonValueBase}
    */

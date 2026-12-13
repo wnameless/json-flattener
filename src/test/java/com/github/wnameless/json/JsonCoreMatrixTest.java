@@ -16,6 +16,8 @@
 package com.github.wnameless.json;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +33,7 @@ import com.github.wnameless.json.base.JacksonJsonCore;
 import com.github.wnameless.json.base.JakartaJsonCore;
 import com.github.wnameless.json.base.JsonCore;
 import com.github.wnameless.json.base.JsonValueCore;
+import com.github.wnameless.json.base.JsonValueUtils;
 import com.github.wnameless.json.base.OrgJsonCore;
 import com.github.wnameless.json.flattener.FlattenMode;
 import com.github.wnameless.json.flattener.JsonFlattener;
@@ -49,9 +52,12 @@ import tools.jackson.databind.json.JsonMapper;
  * every input wrong until json-base 3.2.0.
  *
  * Results are compared as JSON trees, so the key order and the number format of each library do
- * not count, ex: org.json writes 1e2 as 100, while the Java type of a number in a Map does, ex:
- * OrgJsonCore put a BigDecimal where the other cores put a Double before json-base 3.2.0. An
- * exception counts by its class.
+ * not count, while the Java type of a number in a Map does, ex: OrgJsonCore put a BigDecimal where
+ * the other cores put a Double before json-base 3.2.0. An exception counts by its class.
+ *
+ * Numbers which the libraries read differently, ex: 1e2 is a double for Jackson and an integer for
+ * the others, are left out of the comparison and pinned per library by
+ * testNumbersFollowTheJsonLibrary instead.
  */
 public class JsonCoreMatrixTest {
 
@@ -97,6 +103,13 @@ public class JsonCoreMatrixTest {
             map(() -> new JsonFlattener(core, json).withFlattenMode(mode).flattenAsMap()));
         results.put(c + "flatten(JsonValueBase)",
             tree(() -> new JsonFlattener(core.parse(json)).withFlattenMode(mode).flatten()));
+        // A read-only view offers no way to change the tree, so this also shows that flattening
+        // needs none
+        results.put(c + "flatten(read-only view)", tree(() -> new JsonFlattener(
+            JsonValueUtils.unmodifiableValue(core.parse(json))).withFlattenMode(mode).flatten()));
+        results.put(c + "flattenAsMap(read-only view)",
+            map(() -> new JsonFlattener(JsonValueUtils.unmodifiableValue(core.parse(json)))
+                .withFlattenMode(mode).flattenAsMap()));
         results.put(c + "round trip", tree(() -> {
           String flattened = new JsonFlattener(core, json).withFlattenMode(mode).flatten();
           return new JsonUnflattener(core, flattened).withFlattenMode(mode).unflatten();
@@ -146,6 +159,29 @@ public class JsonCoreMatrixTest {
       }
     });
     assertEquals("", String.join("\n", differences));
+  }
+
+  // The table of numbers in the README: each library reads numbers in its own way, and
+  // json-flattener keeps what it reads
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cores")
+  public void testNumbersFollowTheJsonLibrary(JsonCore<?> core) {
+    boolean jackson = core instanceof Jackson3JsonCore || core instanceof JacksonJsonCore;
+    String huge = "1" + "0".repeat(400);
+    assertNumber(core, "1.5", "1.5", 1.5);
+    assertNumber(core, "1.50", jackson ? "1.5" : "1.50", jackson ? 1.5 : new BigDecimal("1.50"));
+    assertNumber(core, "1e2", jackson ? "100.0" : "100", jackson ? 100.0 : BigInteger.valueOf(100));
+    assertNumber(core, "1e400", jackson ? "\"Infinity\"" : huge,
+        jackson ? Double.POSITIVE_INFINITY : new BigInteger(huge));
+    assertNumber(core, "12345678901234567890", "12345678901234567890",
+        new BigInteger("12345678901234567890"));
+  }
+
+  private static void assertNumber(JsonCore<?> core, String number, String flattened,
+      Object value) {
+    String json = "{\"a\":" + number + "}";
+    assertEquals("{\"a\":" + flattened + "}", new JsonFlattener(core, json).flatten(), json);
+    assertEquals(value, new JsonFlattener(core, json).flattenAsMap().get("a"), json);
   }
 
   @ParameterizedTest(name = "{0}")
