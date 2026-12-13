@@ -296,10 +296,10 @@ JsonFlattenerFactory factory = new JsonFlattenerFactory(jf -> jf.withMaxTotalKey
 
 Because of the above, **the flattened form must not be used as a security boundary.** Validating, filtering or deduplicating flattened keys and then unflattening the result is unsafe: a value may end up at a path other than the one which was checked. Run such checks on the JSON structure itself, or on the data after unflattening.
 
-json-flattener is continuously fuzzed by [Google OSS-Fuzz](https://github.com/google/oss-fuzz/tree/master/projects/json-flattener), which builds the `master` branch; the fuzz targets live in [`src/test/java/com/example`](src/test/java/com/example).
+json-flattener is continuously fuzzed by [Google OSS-Fuzz](https://github.com/google/oss-fuzz/tree/master/projects/json-flattener), which builds the `master` branch; the fuzz targets live in [`src/test/java/com/example`](https://github.com/wnameless/json-flattener/tree/master/src/test/java/com/example).
 
 ## Version notes
-The full history is in [release-notes](release-notes).
+The full history is in [release-notes](https://github.com/wnameless/json-flattener/blob/master/release-notes).
 
 | Version | Change |
 | --- | --- |
