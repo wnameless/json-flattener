@@ -12,6 +12,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
+    # Java 17 is the baseline (<release>17</release>); a local build may run on a newer JDK
     - name: Set up JDK 17
       uses: actions/setup-java@v6
       with:
@@ -19,8 +20,19 @@ jobs:
         distribution: 'temurin'
         cache: maven
 
+    # Runs the tests and the 100% coverage check (jacoco:check), and writes target/site/jacoco/
     - name: Build and test with coverage
       run: mvn --batch-mode verify
+
+    # The README badge reads master, which the release process pushes, so every release updates it
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v7
+      if: ${{ !cancelled() && hashFiles('target/site/jacoco/jacoco.xml') != '' }}
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: target/site/jacoco/jacoco.xml
+        disable_search: true
+        fail_ci_if_error: ${{ github.event_name == 'push' }}
 
     - name: Upload JaCoCo coverage report
       uses: actions/upload-artifact@v7
