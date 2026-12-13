@@ -1,6 +1,6 @@
 # GitHub Pages builds the site from the root of master, and shows README.md as its index page,
 # so every release, which pushes master, updates the site
-theme: jekyll-theme-minimal
+theme: jekyll-theme-slate
 exclude:
   - src
   - target
