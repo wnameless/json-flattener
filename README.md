@@ -4,500 +4,319 @@
 
 json-flattener
 =============
-A Java utility is designed to FLATTEN nested JSON objects and even more to UNFLATTEN them back.
+A Java library which flattens nested JSON objects and arrays into a single level of key-value pairs, and unflattens them back.
 
-## Purpose
-Converts a nested JSON
-```json
-{ "a":
-  { "b": 1,
-    "c": null,
-    "d": [false, true]
-  },
-  "e": "f",
-  "g": 2.3
-}
 ```
-into a flattened JSON
-```json
-{ "a.b": 1,
-  "a.c": null,
-  "a.d[0]": false,
-  "a.d[1]": true,
-  "e": "f",
-  "g": 2.3
-}
+{"user":{"name":"Ada","langs":["en","fr"]}}   <->   {"user.name":"Ada","user.langs[0]":"en","user.langs[1]":"fr"}
 ```
-or a Java Map
+
+It works with Jackson 3 (the default), Jackson 2, Gson, org.json and Jakarta JSON-P through [json-base](https://github.com/wnameless/json-base).
+
+## Quick Start
 ```java
-// {a.b=1, a.c=null, a.d[0]=false, a.d[1]=true, e=f, g=2.3}
+String json = """
+    {
+      "user": { "name": "Ada", "langs": ["en", "fr"] },
+      "active": true,
+      "score": 2.5
+    }
+    """;
+
+String flattened = JsonFlattener.flatten(json);
+// {"user.name":"Ada","user.langs[0]":"en","user.langs[1]":"fr","active":true,"score":2.5}
+
+Map<String, Object> flattenedMap = JsonFlattener.flattenAsMap(json);
+// The same pairs as a Map; its toString() is the JSON above
+
+String nested = JsonUnflattener.unflatten(flattened);
+// {"user":{"name":"Ada","langs":["en","fr"]},"active":true,"score":2.5}
+
+Map<String, Object> nestedMap = JsonUnflattener.unflattenAsMap(flattened);
+// {user={name=Ada, langs=[en, fr]}, active=true, score=2.5}
 ```
 
-# Maven Repo
+## Installation
 ```xml
 <dependency>
-	<groupId>com.github.wnameless.json</groupId>
-	<artifactId>json-flattener</artifactId>
-	<version>${newestVersion}</version>
-	<!-- Newest version shows in the maven-central badge above -->
+  <groupId>com.github.wnameless.json</groupId>
+  <artifactId>json-flattener</artifactId>
+  <version>${newestVersion}</version>
+  <!-- Newest version shows in the maven-central badge above -->
 </dependency>
 ```
-**Java 17 or above is required since v0.18.0.** For Java 8, use v0.17.x instead.
+**Java 17 or above is required since v0.18.0.** For Java 8, use v0.17.x. json-flattener is a Java module (`com.github.wnameless.json.flattener`).
 
-# Quick Start
+json-flattener brings Jackson 3 with it, which is all the default setup needs. To use another JSON library, add that library to your own dependencies as well:
+
+| JSON library | JsonCore | Dependency to add |
+| --- | --- | --- |
+| Jackson 3 (default) | `Jackson3JsonCore` | none |
+| Jackson 2 | `JacksonJsonCore` | `com.fasterxml.jackson.core:jackson-databind` |
+| Gson | `GsonJsonCore` | `com.google.code.gson:gson` |
+| org.json | `OrgJsonCore` | `org.json:json` |
+| Jakarta JSON-P | `JakartaJsonCore` | an implementation, ex: `org.eclipse.parsson:jakarta.json` |
+
+See [Choosing a JSON library](#choosing-a-json-library) for how to switch.
+
+## Usage
+
+### Inputs and outputs
+| | Input | Output |
+| --- | --- | --- |
+| `JsonFlattener` | a JSON `String`, a `Reader`, or a parsed tree (`JsonValueBase`) | `flatten()`: a JSON `String`<br>`flattenAsMap()`: a `Map<String, Object>` |
+| `JsonUnflattener` | a flattened JSON `String`, a `Reader`, or a flattened `Map<String, ?>` | `unflatten()`: a JSON `String`<br>`unflattenAsMap()`: a `Map<String, Object>` |
+
+The static methods (`JsonFlattener.flatten(json)` and so on) use the default settings. For any other setting, create an instance and chain the `with*` methods, then call one of the output methods:
 ```java
-String json = "{ \"a\" : { \"b\" : 1, \"c\": null, \"d\": [false, true] }, \"e\": \"f\", \"g\":2.3 }";
+String flattened = new JsonFlattener(json)
+    .withFlattenMode(FlattenMode.MONGODB)
+    .withPrintMode(PrintMode.PRETTY)
+    .flatten();
 
-// { "a":
-//   { "b": 1,
-//     "c": null,
-//     "d": [false, true]
-//   },
-//   "e": "f",
-//   "g": 2.3
+try (Reader reader = Files.newBufferedReader(Path.of("data.json"))) {
+  Map<String, Object> map = new JsonFlattener(reader).flattenAsMap();
+}
+
+String nested = JsonUnflattener.unflatten(JsonFlattener.flattenAsMap(json)); // from a Map
+```
+JsonUnflattener must use the same settings as the JsonFlattener which produced its input: the same FlattenMode, separator, brackets and KeyTransformer.
+
+When the result cannot be a flat Map, ex: the input is a single value, or an array kept whole by `FlattenMode.KEEP_ARRAYS`, `flattenAsMap()` puts it under the key `"root"` (`JsonFlattener.ROOT`):
+```java
+JsonFlattener.flattenAsMap("\"text\"");                                              // {"root":"text"}
+new JsonFlattener("[[123]]").withFlattenMode(FlattenMode.KEEP_ARRAYS).flattenAsMap(); // {"root":[[123]]}
+```
+
+### FlattenMode
+| Mode | `{"a":{"b":[1,[2,3],{"c":4}]}}` flattens to |
+| --- | --- |
+| `NORMAL` (default) | `{"a.b[0]":1,"a.b[1][0]":2,"a.b[1][1]":3,"a.b[2].c":4}` |
+| `KEEP_ARRAYS` | `{"a.b":[1,[2,3],{"c":4}]}` (objects inside arrays are still flattened) |
+| `KEEP_PRIMITIVE_ARRAYS` | `{"a.b[0]":1,"a.b[1]":[2,3],"a.b[2].c":4}` (keeps arrays holding only strings, numbers, booleans and nulls) |
+| `MONGODB` | `{"a.b.0":1,"a.b.1.0":2,"a.b.1.1":3,"a.b.2.c":4}` (dot notation) |
+
+```java
+String flattened = new JsonFlattener(json).withFlattenMode(FlattenMode.KEEP_ARRAYS).flatten();
+String nested = new JsonUnflattener(flattened).withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten();
+```
+In `MONGODB` mode a key which contains the separator throws `IllegalArgumentException`, unless [ignoreReservedCharacters](#keys-with-dots-or-brackets) is set, and an object key which looks like an array index comes back as an array (see [Round trip and security](#round-trip-and-security)).
+
+### Keys with dots or brackets
+In the default mode, a key which contains the separator or a bracket is wrapped in brackets and quotes, so it can be unflattened back:
+```java
+JsonFlattener.flatten("{\"a.b\":{\"[c]\":1}}");
+// {"[\"a.b\"][\"[c]\"]":1}
+
+JsonUnflattener.unflatten("{\"[\\\"a.b\\\"][\\\"[c]\\\"]\":1}");
+// {"a.b":{"[c]":1}}
+```
+`ignoreReservedCharacters()` turns off the wrapping, and the check of `MONGODB` mode. Keys written that way may not unflatten to the same structure:
+```java
+String json = "{\"matrix\":{\"agent.smith\":\"1999\"}}";
+
+JsonFlattener.flatten(json);
+// {"matrix[\"agent.smith\"]":"1999"}
+
+new JsonFlattener(json).ignoreReservedCharacters().flatten();
+// {"matrix.agent.smith":"1999"}
+
+new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).flatten();
+// throws IllegalArgumentException: Key cannot contain separator(.) in FlattenMode.MONGODB
+
+new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).ignoreReservedCharacters().flatten();
+// {"matrix.agent.smith":"1999"}
+```
+
+### Separator and brackets
+The separator (default `.`) and the brackets around array indices (default `[` and `]`) can be any characters:
+```java
+String flattened = new JsonFlattener("{\"abc\":{\"def\":[123]}}")
+    .withSeparator('*')
+    .withLeftAndRightBrackets('(', ')')
+    .flatten();
+// {"abc*def(0)":123}
+
+new JsonUnflattener(flattened).withSeparator('*').withLeftAndRightBrackets('(', ')').unflatten();
+// {"abc":{"def":[123]}}
+```
+`MONGODB` mode writes no brackets, but its separator can still be changed, ex: `withSeparator('/')` gives `{"abc/def/0":123}`.
+
+### KeyTransformer
+A KeyTransformer changes each key before it is written. Give the unflattener the reverse transformation:
+```java
+String json = "{\"abc\":{\"de.f\":123}}";
+
+// MONGODB mode refuses the dot inside "de.f", so it is replaced first
+String flattened = new JsonFlattener(json)
+    .withFlattenMode(FlattenMode.MONGODB)
+    .withKeyTransformer(key -> key.replace('.', '_'))
+    .flatten();
+// {"abc.de_f":123}
+
+new JsonUnflattener(flattened)
+    .withFlattenMode(FlattenMode.MONGODB)
+    .withKeyTransformer(key -> key.replace('_', '.'))
+    .unflatten();
+// {"abc":{"de.f":123}}
+```
+
+### PrintMode
+`PrintMode.MINIMAL` (default) writes no whitespace, `PrintMode.PRETTY` indents:
+```java
+new JsonFlattener("{\"abc\":{\"def\":[1,2]}}").withPrintMode(PrintMode.PRETTY).flatten();
+// {
+//   "abc.def[0]" : 1,
+//   "abc.def[1]" : 2
+// }
+
+new JsonUnflattener("{\"abc.def[0]\":1,\"abc.def[1]\":2}").withPrintMode(PrintMode.PRETTY).unflatten();
+// {
+//   "abc" : {
+//     "def" : [ 1, 2 ]
+//   }
 // }
 ```
 
-Flatten to Java Map
-```java
-Map<String, Object> flattenJson = JsonFlattener.flattenAsMap(json);
+### StringEscapePolicy
+The policy decides which characters `JsonFlattener` escapes in strings. Quotes, backslashes and control characters are always escaped. For the value `太極/` followed by a tab and a quote:
 
-System.out.println(flattenJson);
-// {a.b=1, a.c=null, a.d[0]=false, a.d[1]=true, e=f, g=2.3}
+| Policy | Output | Escapes `/` | Escapes non-ASCII |
+| --- | --- | --- | --- |
+| `DEFAULT` (default) | `"太極/\t\""` | no | no |
+| `ALL_BUT_SLASH_AND_UNICODE` | `"太極/\t\""` (the same as `DEFAULT`) | no | no |
+| `ALL_BUT_UNICODE` | `"太極\/\t\""` | yes | no |
+| `ALL_BUT_SLASH` | `"太極/\t\""` | no | yes |
+| `ALL` | `"太極\/\t\""` | yes | yes |
+
+```java
+new JsonFlattener(json).withStringEscapePolicy(StringEscapePolicy.ALL).flatten();
+```
+For anything else, implement `CharSequenceTranslatorFactory` with the translators of Apache Commons Text. This one also escapes `<`, `>` and `&`, so the output can be embedded in HTML:
+```java
+CharSequenceTranslatorFactory htmlSafe = () -> StringEscapePolicy.DEFAULT.getCharSequenceTranslator()
+    .with(new LookupTranslator(Map.of("<", "\\u003C", ">", "\\u003E", "&", "\\u0026")));
+
+new JsonFlattener("{\"html\":{\"tag\":\"<b>A & B</b>\"}}").withStringEscapePolicy(htmlSafe).flatten();
+// {"html.tag":"<b>A & B</b>"}
+```
+A custom policy must still produce valid JSON: keep the escapes of quotes, backslashes and control characters, as building on `DEFAULT` does above.
+
+### Choosing a JSON library
+Pass a `JsonCore` to the constructor to parse and write with another library, or with your own configuration of one. Add the library to your dependencies first (see [Installation](#installation)).
+```java
+// Jackson 3 keeping decimals exact
+JsonCore<?> jsonCore = new Jackson3JsonCore(
+    JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build());
+new JsonFlattener(jsonCore, "{\"price\":1.50}").flatten();   // {"price":1.50}
+JsonFlattener.flatten("{\"price\":1.50}");                    // {"price":1.5}, the default Jackson reads a double
+
+// Gson, with your own Gson instance
+JsonCore<?> gsonCore = new GsonJsonCore(new GsonBuilder().create());
+String flattened = new JsonFlattener(gsonCore, json).flatten();
+String nested = new JsonUnflattener(gsonCore, flattened).unflatten();
+```
+The other cores are `JacksonJsonCore` (Jackson 2), `OrgJsonCore` and `JakartaJsonCore`. Use the same JsonCore for flattening and unflattening.
+
+A tree you have already parsed can be flattened directly, by wrapping it in the value class of its library from json-base. JsonFlattener only reads the tree, it never changes it:
+```java
+JsonNode node = new JsonMapper().readTree(json);   // Jackson 3
+Map<String, Object> map = JsonFlattener.flattenAsMap(new Jackson3JsonValue(node));
+
+// Likewise: new JacksonJsonValue(jsonNode), new GsonJsonValue(jsonElement),
+// new OrgJsonValue(jsonObject), new JakartaJsonValue(jsonValue),
+// or your own implementation of JsonValueBase
 ```
 
-Flatten to JSON string
-```java
-String jsonStr = JsonFlattener.flatten(json);
+**Numbers follow the library.** Each library reads numbers in its own way, and json-flattener keeps what it reads:
 
-System.out.println(jsonStr);
-// {"a.b":1,"a.c":null,"a.d[0]":false,"a.d[1]":true,"e":"f","g":2.3}
-```
-
-Unflatten from JSON string
-```java
-String nestedJson = JsonUnflattener.unflatten(jsonStr);
-
-System.out.println(nestedJson);
-// {"a":{"b":1,"c":null,"d":[false,true]},"e":"f","g":2.3}
-```
-
-Flatten or Unflatten with reserved characters
-```java
-// Supports JSON keys which contain dots or square brackets
-String flattenedJsonWithDotKey = JsonFlattener.flatten("[{\"a.a.[\":1},2,{\"c\":[3,4]}]");
-
-System.out.println(flattenedJsonWithDotKey);
-// {"[0][\"a.a.[\"]":1,"[1]":2,"[2].c[0]":3,"[2].c[1]":4}
-
-String nestedJsonWithDotKey = JsonUnflattener.unflatten(
-        "{\"[1][0]\":2,\"[0]\":1,\"[1][1]\":3,\"[2]\":4,\"[3][\\\"ab.c.[\\\"]\":5}");
-	
-System.out.println(nestedJsonWithDotKey);
-// [1,[2,3],4,{"ab.c.[":5}]
-```
-
-# Round Trip and Security Considerations
-`JsonUnflattener` is designed to undo what `JsonFlattener` does, however the round trip is a best effort rather than a guarantee. A flattened key is a textual encoding in which separators, brackets and quotes carry structural meaning, therefore some inputs cannot be encoded unambiguously and come back in a different shape. Known cases:
-
-| Case | Example |
-| --- | --- |
-| In `FlattenMode.MONGODB`, an object key which looks like an array index is restored as an array, because dot notation cannot tell the field `"1"` from the index `1`; a key too large to pad as an index makes unflattening throw IllegalArgumentException | `{"a":{"1":2}}` -> `{"a.1":2}` -> `{"a":[null,2]}` |
-| A key wrapped in brackets and quotes is written as is, without escaping, and its wrapping ends at the first double quote followed by the right bracket, optionally with whitespace between them; a key containing such a sequence therefore ends early and the rest of it is read as further key parts, in every FlattenMode; `JsonFlattener` logs a warning through `System.Logger` when it writes such a key | `{"a\"].b":1}` -> `{"[\"a\"].b\"]":1}` -> `{"a":{"b\"":1}}` |
-| Flattening and unflattening must share the same settings; a different FlattenMode, separator, bracket pair or KeyTransformer produces a different structure | `{"a":{"b":1}}` -> `{"a.b":1}` -> `{"a":{"b":1}}` with separator `.`, but `{"a.b":1}` with separator `,` |
-| `ignoreReservedCharacters()` skips the key validation, which permits keys that cannot be parsed back, and it is a `JsonFlattener` option only | `{"a.b":1}` in MONGODB mode -> `{"a.b":1}` -> `{"a":{"b":1}}` |
-
-Because of the above, the flattened representation must not be used as a security boundary. Validating, filtering or deduplicating flattened keys and then unflattening the result is unsafe: a value may end up at a path other than the one which was inspected. Such checks belong on the JSON structure itself or on the data after unflattening.
-
-Flattening repeats the full key path for every leaf value, so the flattened output can grow quadratically with the size of the input, ex: a 128 KB JSON with one long key over many fields would flatten to nearly 500 million characters. Unflattening pads arrays with nulls up to the index in a key, so a short key such as `"[200000000]"` asks for a huge array. Both are bounded by [default size limits](#19.0.1) which ordinary JSON stays far below; raise them only for input you trust.
-
-json-flattener is continuously fuzzed by [Google OSS-Fuzz](https://github.com/google/oss-fuzz/tree/master/projects/json-flattener), which builds the `master` branch; the fuzz targets live in [`src/test/java/com/example`](src/test/java/com/example).
-
-# Feature List<a id='top'></a>
-| Name | Description | Since |
+| Input | Jackson 3 and 2 (default settings) | Gson, org.json, Jakarta |
 | --- | --- | --- |
-| [Size limits](#19.0.1) | overridable limits on flattened key length, unflattened array elements and nesting depth | v0.19.0 |
-| Jackson 3 | Jackson 2 is replaced by Jackson 3, but Jackson 2 is still supported through [json-base](https://github.com/wnameless/json-base). | v0.18.0 |
-| Jackson, Gson, org.json, Jakarta | Upgrading [json-base](https://github.com/wnameless/json-base) to support 4 major JSON implementations | v0.16.0 |
-| [JsonFlattenerFactory](#14.0.1) | produces any JsonFlattener with preconfigured settings | v0.14.0 |
-| [JsonUnflattenerFactory](#14.0.2) | produces any JsonUnflattener with preconfigured settings | v0.14.0 |
-| [IgnoreReservedCharacters](#13.0.1) | reserved characters in keys can be ignored | v0.13.0 |
-| [JsonCore](#12.0.1) | customized JSON library(Jackson, GSON, etc.) supported | v0.12.0 |
-| [JsonUnflattener.unflatten(Map)](#11.0.1) | new API for Java Map unflattening | v0.11.0 |
-| [JsonUnflattener.unflattenAsMap](#11.0.2) | new API for JSON unflattening | v0.11.0 |
-| [JsonFlattener.flattenAsMap(JsonValueBase)](#8.1.1) | new API for JSON flattening | v0.8.1 |
-| [FlattenMode.KEEP_PRIMITIVE_ARRAYS](#8.0.1) | new FlattenMode to keep all primitive JSON arrays | v0.8.0 |
-| [JsonValueBase](#7.0.1)| comes from json-base lib, is introduced to improve performance | v0.7.0 |
-| [StringEscapePolicy](#6.0.1) | ALL, ALL_BUT_SLASH, ALL_BUT_UNICODE, ALL_BUT_SLASH_AND_UNICODE, DEFAULT | v0.6.0 |
-| [CharSequenceTranslatorFactory](#5.0.1) | customized StringEscapePolicy | v0.5.0 |
-| [FlattenMode.MONGODB](#4.0.1) | dot notation | v0.4.0 |
-| [KeyTransformer](#4.0.2) | manipulates keys before flattening  | v0.4.0 |
-| [LeftAndRightBrackets](#3.0.1) | customized brackets | v0.3.0 |
-| [Reader](#3.0.2) | input JSON as Java Reader | v0.3.0 |
-| [FlattenMode](#2.0.1) | NORMAL, KEEP_ARRAYS | v0.2.0 |
-| [StringEscapePolicy](#2.0.2) | NORMAL, ALL_UNICODES | v0.2.0 |
-| [Separator](#2.0.3) | customized separator | v0.2.0 |
-| [PrintMode](#2.0.4) | MINIMAL, PRETTY | v0.2.0 |
+| `{"a":1.50}` | `{"a":1.5}` | `{"a":1.50}` |
+| `{"a":1e2}` | `{"a":100.0}` | `{"a":100}` |
+| `{"a":1e400}` | `{"a":"Infinity"}` | `{"a":10000...0}` (all 401 digits) |
 
-### [:top:](#top) Size limits<a id='19.0.1'></a> - overridable limits on flattened key length, unflattened array elements and nesting depth
+JSON has no literal for an infinite number or NaN, so json-flattener writes them as the strings `"Infinity"`, `"-Infinity"` and `"NaN"`, as Jackson does. Unflattening does not turn these strings back into numbers.
+
+### Factories and threads
+A `JsonFlattener` or `JsonUnflattener` holds one input and is used once: create one per input, and do not share an instance between threads. To reuse settings, ex: as a Spring bean, use a factory, which builds a new instance for every input:
+```java
+@Bean
+public JsonFlattenerFactory jsonFlattenerFactory() {
+  return new JsonFlattenerFactory(jf -> jf.withFlattenMode(FlattenMode.MONGODB), new GsonJsonCore());
+}
+
+@Bean
+public JsonUnflattenerFactory jsonUnflattenerFactory() {
+  return new JsonUnflattenerFactory(ju -> ju.withFlattenMode(FlattenMode.MONGODB), new GsonJsonCore());
+}
+
+// Anywhere else
+String flattened = jsonFlattenerFactory.build(json).flatten();   // {"a.0":1,"a.1.b":2} for {"a":[1,{"b":2}]}
+String nested = jsonUnflattenerFactory.build(flattened).unflatten();
+```
+- `build` accepts the same inputs as the constructors.
+- A factory can be shared between threads as long as its configurer and its JsonCore can be used from several threads at once.
+- Several threads may flatten one parsed tree at the same time, as long as nothing changes the tree meanwhile, since flattening only reads it.
+
+## Limits and caveats
+
+### Size limits
+Flattened keys repeat the full path of every value, and an index in a key makes unflattening pad an array with nulls up to it. So a small input can ask for a huge output, ex: a 128 KB JSON with one long key over many fields would flatten to nearly 500 million characters, and the short key `"[200000000]"` asks for an array of 200 million elements. Default limits stop such input; ordinary JSON stays far below them. Exceeding a limit throws `IllegalArgumentException`.
+
 | Limit | Default | Override |
 | --- | --- | --- |
 | Total length of all flattened keys | 100 times the minified input, at least 10,000,000 characters | `JsonFlattener#withMaxTotalKeyLength(long)` |
 | Array elements created from indexed keys, padded nulls included | total length of all keys in the input plus 10,000 | `JsonUnflattener#withMaxArrayElements(long)` |
 | Parts of a single key, which become nesting levels | 500 | `JsonUnflattener#withMaxNestingDepth(int)` |
 
-Exceeding a limit throws an IllegalArgumentException.
 ```java
-// Raises the limits for trusted input
+// Raises the limits for input you trust
 String flattened = new JsonFlattener(json).withMaxTotalKeyLength(Long.MAX_VALUE).flatten();
-String unflattened = new JsonUnflattener(flattened).withMaxArrayElements(Long.MAX_VALUE).unflatten();
+String nested = new JsonUnflattener(flattened).withMaxArrayElements(Long.MAX_VALUE).unflatten();
 
-// Applies the same limits to every instance of a factory
+// Applies them to every instance of a factory
 JsonFlattenerFactory factory = new JsonFlattenerFactory(jf -> jf.withMaxTotalKeyLength(50_000_000));
 ```
-`unflatten()` writes its output with the JsonCore, so the JSON library's own limits apply as well, ex: Jackson 3 writes at most 500 levels unless the ObjectMapper given to `Jackson3JsonCore` raises its `StreamWriteConstraints`, while `unflattenAsMap()` writes no JSON. JSON writers and the conversion to a Map are recursive, so how deep they reach also depends on the thread stack size; raising `withMaxNestingDepth` far enough ends in a StackOverflowError.
+`unflatten()` writes its output with the JsonCore, so the JSON library's own limits apply as well, ex: Jackson 3 writes at most 500 levels unless the ObjectMapper given to `Jackson3JsonCore` raises its `StreamWriteConstraints`, while `unflattenAsMap()` writes no JSON. JSON writers and the conversion to a Map are recursive, so how deep they reach also depends on the thread stack size; raising `withMaxNestingDepth` far enough ends in a `StackOverflowError`.
 
-### [:top:](#top) JsonFlattenerFactory<a id='14.0.1'></a> - produces any JsonFlattener with preconfigured settings
-```java
-// Inside Spring configuration class
-@Bean
-public JsonFlattenerFactory jsonFlattenerFactory() {
-  // Changes the default PrintMode from MINIMAL to PRETTY
-  Consumer<JsonFlattener> configurer = jf -> jf.withPrintMode(PrintMode.PRETTY);
-  // Alters the default JsonCore from Jackson to GSON
-  JsonCore<?> jsonCore = new GsonJsonCore();
+### Round trip and security
+`JsonUnflattener` undoes what `JsonFlattener` does, but the round trip is a best effort, not a guarantee. A flattened key is text in which separators, brackets and quotes carry structure, so some inputs come back in another shape:
 
-  return new JsonFlattenerFactory(configurer, jsonCore);
-}
-
-// In any other Spring environment class
-@Autowired
-JsonFlattenerFactory jsonFlattenerFactory;
-
-public void usageExamples(String json) {
-  JsonFlattener jf1 = jsonFlattenerFactory.build(json);
-  JsonFlattener jf2 = jsonFlattenerFactory.build(new StringReader(json));
-  JsonFlattener jf3 = jsonFlattenerFactory.build(new GsonJsonCore().parse(json));
-}
-```
-
-### [:top:](#top) JsonUnflattenerFactory<a id='14.0.2'></a> - produces any JsonUnflattener with preconfigured settings
-```java
-// Inside Spring configuration class
-@Bean
-public JsonUnflattenerFactory jsonUnflattenerFactory() {
-  // Sets the FlattenMode to MONGODB
-  Consumer<JsonUnflattener> configurer = ju -> ju.withFlattenMode(FlattenMode.MONGODB);
-  // Alters the default JsonCore from Jackson to GSON
-  JsonCore<?> jsonCore = new GsonJsonCore();
-
-  return new JsonUnflattenerFactory(configurer, jsonCore);
-}
-
-// In any other Spring environment class
-@Autowired
-JsonUnflattenerFactory jsonUnflattenerFactory;
-
-public void usageExamples(String json) {
-  JsonUnflattener ju1 = jsonUnflattenerFactory.build(json);
-  JsonUnflattener ju2 = jsonUnflattenerFactory.build(new StringReader(json));
-  JsonUnflattener ju3 = jsonUnflattenerFactory.build((Map<String, ?>) new ObjectMapper().readValue(json, Map.class));
-}
-```
-
-### [:top:](#top) IgnoreReservedCharacters<a id='13.0.1'></a> - reserved characters in keys can be ignored
-```java
-String json = "{\"matrix\":{\"agent.smith\":\"1999\"}}";
-
-System.out.println(JsonFlattener.flatten(json));
-// {"matrix[\"agent.smith\"]":"1999"}
-
-System.out.println(new JsonFlattener(json).ignoreReservedCharacters().flatten());
-// {"matrix.agent.smith":"1999"}
-// The escape of reserved character('.') has been ignored
-
-new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).flatten();
-// Throws IllegalArgumentException
-
-System.out.println(new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).ignoreReservedCharacters().flatten());
-// {"matrix.agent.smith":"1999"}
-// The check of reserved character('.') has been ignored
-```
-
-### [:top:](#top) JsonCore<a id='12.0.1'></a> - customized JSON library supported
-```java
-JsonFlattener jf;
-JsonUnflattener ju;
-
-ObjectMapper mapper = new ObjectMapper() {
-  {
-    configure(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, true);
-    configure(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS, true);
-  }
-};
-jf = new JsonFlattener(new JacksonJsonCore(mapper), json);
-ju = new JsonUnflattener(new JacksonJsonCore(mapper), json);
-
-// If you are using Jackson 3:
-// ObjectMapper mapper = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).enable(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS).build();
-// jf = new JsonFlattener(new Jackson3JsonCore(mapper), json);
-// ju = new JsonUnflattener(new Jackson3JsonCore(mapper), json);
-
-Gson gson = new GsonBuilder().serializeNulls().create();
-jf = new JsonFlattener(new GsonJsonCore(gson), json);
-ju = new JsonUnflattener(new GsonJsonCore(gson), json);
-```
-
-### [:top:](#top) JsonUnflattener.unflatten(Map)<a id='11.0.1'></a> - new API for Java Map unflattening
-```java
-String json = "{\"abc\":{\"def\":[1,2,{\"g\":{\"h\":[3]}}]}}";
-Map<String, Object> flattenedMap = JsonFlattener.flattenAsMap(json);
-
-String unflattenedJson = JsonUnflattener.unflatten(flattenedMap);
-```
-
-### [:top:](#top) JsonUnflattener.unflattenAsMap<a id='11.0.2'></a> - new API for JSON unflattening
-```java
-String json = "{\"abc\":{\"def\":[1,2,{\"g\":{\"h\":[3]}}]}}";
-String flattenedJson = JsonFlattener.flatten(json);
-Map<String, Object> flattenedMap = JsonFlattener.flattenAsMap(json);
-
-Map<String, Object> unflattenedMap;
-unflattenedMap = JsonUnflattener.unflattenAsMap(flattenedJson);
-unflattenedMap = JsonUnflattener.unflattenAsMap(flattenedMap);
-```
-
-### [:top:](#top) JsonFlattener.flattenAsMap(JsonValueBase)<a id='8.1.1'></a> - new API for JSON flattening
-```java
-JsonValueBase<?> jsonVal;
-
-// JacksonJsonValue, which is provided by json-base lib, can wrap Jackson jsonNode to JsonValueBase
-jsonVal = new JacksonJsonValue(jsonNode);
-// If you are using Jackson 3:
-// jsonVal = new Jackson3JsonValue(jsonNode);
-
-Map<String, Object> flattenMap = JsonFlattener.flattenAsMap(jsonVal);
-```
-
-### [:top:](#top) FlattenMode.KEEP_PRIMITIVE_ARRAYS<a id='8.0.1'></a> - new FlattenMode to keep all primitive JSON arrays
-```java
-String json = "{\"ary\":[true,[1, 2, 3],false]}";
-System.out.println(new JsonFlattener(json).withFlattenMode(FlattenMode.KEEP_PRIMITIVE_ARRAYS).flatten());
-// {"ary[0]":true,"ary[1]":[1,2,3],"ary[2]":false}
-```
-This mode only keeps arrays which contain only primitive types(strings, numbers, booleans, and null).
-
-### [:top:](#top) JsonValueBase<a id='7.0.1'></a> - comes from json-base lib, is introduced to improve performance
-```java
-JsonValueBase<?> jsonVal;
-
-// GsonJsonValue, which is provided by json-base lib, can wrap Gson jsonElement to JsonValueBase
-jsonVal = new GsonJsonValue(jsonElement);
-
-// JacksonJsonValue, which is provided by json-base lib, can wrap Jackson jsonNode to JsonValueBase
-jsonVal = new JacksonJsonValue(jsonNode);
-// If you are using Jackson 3:
-// jsonVal = new Jackson3JsonValue(jsonNode);
-
-// You can also implement the JsonValueBase interface for any JSON lib you are using
-jsonVal = new CustomJsonValue(yourJsonVal);
-
-new JsonFlattener(jsonVal);
-```
-
-### [:top:](#top) StringEscapePolicy<a id='6.0.1'></a> - ALL, ALL_BUT_SLASH, ALL_BUT_UNICODE, ALL_BUT_SLASH_AND_UNICODE, DEFAULT
-```java
-StringEscapePolicy.ALL //                       Escapes all JSON special characters and Unicode
-StringEscapePolicy.ALL_BUT_SLASH //             Escapes all JSON special characters and Unicode but slash('/')
-StringEscapePolicy.ALL_BUT_UNICODE //           Escapes all JSON special characters but Unicode
-StringEscapePolicy.ALL_BUT_SLASH_AND_UNICODE // Escapes all JSON special characters but slash('/') and Unicode
-StringEscapePolicy.DEFAULT //                   Escapes all JSON special characters but slash('/') and Unicode
-```
-
-### [:top:](#top) CharSequenceTranslatorFactory<a id='5.0.1'></a> - customized StringEscapePolicy
-```java
-public class MyStringEscapePolicy implements CharSequenceTranslatorFactory { ... }
-```
-StringEscapePolicy can be customized by implementing the CharSequenceTranslatorFactory interface.
-
-For example, if you don't want the slash(/) and backslash(\\) to be escaped:
-```java
-new JsonFlattener(YOUR_JSON)
-
-        .withStringEscapePolicy(new CharSequenceTranslatorFactory() {
-
-          @Override
-          public CharSequenceTranslator getCharSequenceTranslator() {
-            return new AggregateTranslator(
-                new LookupTranslator(new HashMap<CharSequence, CharSequence>() {
-                  private static final long serialVersionUID = 1L;
-                  {
-                    put("\"", "\\\"");
-                    // put("\\", "\\\\");
-                    // put("/", "\\/"); 
-                  }
-                }), new LookupTranslator(EntityArrays.JAVA_CTRL_CHARS_ESCAPE));
-          }
-
-        });
-```
-
-### [:top:](#top) FlattenMode.MONGODB<a id='4.0.1'></a> - dot notation
-```java
-String json = "{\"abc\":{\"def\":[123]}}";
-System.out.println(new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).flatten());
-// {"abc.def.0":123}
-
-json = "{\"abc.def.0\":123}";
-System.out.println(new JsonUnflattener(json).withFlattenMode(FlattenMode.MONGODB).unflatten());
-// {"abc":{"def":[123]}}
-
-// With FlattenMode.MONGODB, separator can still be changed
-json = "{\"abc\":{\"def\":[123]}}";
-System.out.println(new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).withSeparator('*').flatten());
-// {"abc*def*0":123}
-
-json = "{\"abc*def*0\":123}";
-System.out.println(new JsonUnflattener(json).withFlattenMode(FlattenMode.MONGODB).withSeparator('*').unflatten());
-// {"abc":{"def":[123]}}
-```
-
-### [:top:](#top) KeyTransformer<a id='4.0.2'></a> - manipulates keys before flattening 
-```java
-String json = "{\"abc\":{\"de.f\":123}}";
-JsonFlattener jf = new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB);
-
-// This will throw an exception because FlattenMode.MONGODB won't support separator(.) in the key
-jf.flatten();
-
-// KeyTransformer can be used to manipulate keys before flattening 
-KeyTransformer kt = new KeyTransformer() {
-  @Override
-  public String transform(String key) {
-    return key.replace('.', '_');
-  }
-};
-jf.withKeyTransformer(kt);
-System.out.println(jf.flatten());
-// {"abc.de_f":123}
-
-// KeyTransformer should be set in JsonUnflattener as well
-json = "{\"abc.de_f\":123}";
-kt = new KeyTransformer() {
-  @Override
-  public String transform(String key) {
-    return key.replace('_', '.');
-  }
-};
-JsonUnflattener ju = new JsonUnflattener(json).withFlattenMode(FlattenMode.MONGODB).withKeyTransformer(kt);
-System.out.println(ju.unflatten());
-// {"abc":{"de.f":123}}
-```
-
-### [:top:](#top) LeftAndRightBrackets<a id='3.0.1'></a> - customized brackets
-```java
-// JsonFlattener - Brackets can be changed from square brackets([]) to any 2 arbitrary characters
-String json = "{\"abc\":{\"def\":[123]}}";
-System.out.println(new JsonFlattener(json).withLeftAndRightBrackets('(', ')').flatten());
-// {"abc.def(0)":123}
-
-// JsonUnflattener - if special brackets are using, it should be set into the unflattener as well
-json = "{\"abc.def(0)\":123}";
-System.out.println(new JsonUnflattener(json).withLeftAndRightBrackets('(', ')').unflatten());
-// {"abc":{"def":[123]}}
-```
-
-### [:top:](#top) Reader<a id='3.0.2'></a> - input JSON as Java Reader
-```java
-InputStream inputStream = new FileInputStream("simple.json");
-Reader reader = new InputStreamReader(inputStream);
-
-// Support Reader as input 
-JsonFlattener jf = new JsonFlattener(reader);
-JsonUnflattener ju = new JsonUnflattener(reader);
-```
-
-### [:top:](#top) FlattenMode<a id='2.0.1'></a> - NORMAL, KEEP_ARRAYS
-```java
-String json = "{\"abc\":{\"def\":[1,2,{\"g\":{\"h\":[3]}}]}}";
-
-// FlattenMode.NORMAL(default) - flatten everything
-System.out.println(new JsonFlattener(json).withFlattenMode(FlattenMode.NORMAL).flatten());
-// {"abc.def[0]":1,"abc.def[1]":2,"abc.def[2].g.h[0]":3}
-
-// FlattenMode.KEEP_ARRAYS - flatten all except arrays
-System.out.println(new JsonFlattener(json).withFlattenMode(FlattenMode.KEEP_ARRAYS).flatten());
-// {"abc.def":[1,2,{"g.h":[3]}]}
-
-// When the flattened outcome can NOT suit in a Java Map, it will still be put in the Map with "root" as its key. 
-Map<String, Object> map = new JsonFlattener("[[123]]").withFlattenMode(FlattenMode.KEEP_ARRAYS).flattenAsMap();
-System.out.println(map.get("root"));
-// [[123]]
-```
-
-### [:top:](#top) StringEscapePolicy<a id='2.0.2'></a> - NORMAL, ALL_UNICODES
-NORMAL and ALL_UNICODES were replaced by DEFAULT and ALL in v0.6.0.
-```java
-String json = "{\"abc\":{\"def\":\"太極\\t\"}}";
-
-// StringEscapePolicy.DEFAULT(default) - escape only special characters
-System.out.println(new JsonFlattener(json).withStringEscapePolicy(StringEscapePolicy.DEFAULT).flatten());
-// {"abc.def":"太極\t"}
-
-// StringEscapePolicy.ALL - escape special characters and unicodes
-System.out.println(new JsonFlattener(json).withStringEscapePolicy(StringEscapePolicy.ALL).flatten());
-// {"abc.def":"\u592A\u6975\t"}
-```
-
-### [:top:](#top) Separator<a id='2.0.3'></a> - customized separator
-```java
-// JsonFlattener - separator can be changed from dot(.) to an arbitrary character
-String json = "{\"abc\":{\"def\":123}}";
-System.out.println(new JsonFlattener(json).withSeparator('*').flatten());
-// {"abc*def":123}
-
-// JsonUnflattener - if a special separator is using, it should be set into the unflattener as well
-json = "{\"abc*def\":123}";
-System.out.println(new JsonUnflattener(json).withSeparator('*').unflatten());
-// {"abc":{"def":123}}
-```
-
-### [:top:](#top) PrintMode<a id='2.0.4'></a> - MINIMAL, PRETTY
-```java
-String json = "{\"abc\":{\"def\":123}}";
-
-// JsonFlattener
-// PrintMode.MINIMAL(default)
-System.out.println(new JsonFlattener(json).withPrintMode(PrintMode.MINIMAL).flatten());
-// {"abc.def":123}
-
-// PrintMode.PRETTY
-System.out.println(new JsonFlattener(json).withPrintMode(PrintMode.PRETTY).flatten());
-// {
-//   "abc.def": 123
-// }
-
-// JsonUnflattener
-// PrintMode.MINIMAL(default)
-json = "{\"abc.def\":123}";
-System.out.println(new JsonUnflattener(json).withPrintMode(PrintMode.MINIMAL).unflatten());
-// {"abc":{"def":123}}
-
-// PrintMode.PRETTY
-System.out.println(new JsonUnflattener(json).withPrintMode(PrintMode.PRETTY).unflatten());
-// {
-//   "abc": {
-//     "def": 123
-//   }
-// }
-```
-
-## MISC
-| Note| Since |
+| Case | Example |
 | --- | --- |
-| Java 8 required. | v0.5.0 |
-| StringEscapePolicy.DEFAULT, which escapes all special characters but slash('/') and Unicode, becomes the default setting. | v0.6.0 |
-| Group ID is changed from [com.github.wnameless] to [com.github.wnameless.json]. | v0.7.0 |
-| Java Module supported. | v0.9.0 |
-| The Map produced by JsonFlattener#flattenAsMap after serialization is now identical to the JSON produced by JsonFlattener#flatten. Before v0.10.0, the serialized flattened Map may be different at some edge cases(ex: input keys contain separator('.')). | v0.10.0 |
-| Java 17 required. | v0.18.0 |
+| `MONGODB` mode: an object key which looks like an array index | `{"a":{"1":2}}` -> `{"a.1":2}` -> `{"a":[null,2]}` |
+| A key containing a double quote followed by `]` | `{"a\"].b":1}` -> `{"[\"a\"].b\"]":1}` -> `{"a":{"b\"":1}}` |
+| Different settings for flattening and unflattening | `{"a":{"b":1}}` -> `{"a.b":1}` -> `{"a.b":1}` when unflattened with separator `,` |
+| `ignoreReservedCharacters()` | `{"a.b":1}` in MONGODB mode -> `{"a.b":1}` -> `{"a":{"b":1}}` |
+
+- **Index-like keys:** dot notation cannot tell the field `"1"` from the index `1`. A key too large to pad as an index throws `IllegalArgumentException`.
+- **Quote and bracket:** a key wrapped in brackets and quotes is written as is, and its wrapping ends at the first double quote followed by the right bracket, whitespace between them allowed. This holds in every FlattenMode, and `JsonFlattener` logs a warning through `System.Logger` when it writes such a key.
+- **`ignoreReservedCharacters()`:** it skips the key check, which permits keys that cannot be parsed back. It is a `JsonFlattener` option only.
+- **Hand-made input:** keys which put different things on the same path cannot come from JsonFlattener. JsonUnflattener throws `IllegalArgumentException` naming the key when it meets them, ex: `{"a.b":"x","a.b.c":1}`, where `"a.b"` holds a value and `"a.b.c"` needs an object there. In the reverse order, `{"a.b.c":1,"a.b":"x"}`, the later key overwrites the earlier one and gives `{"a":{"b":"x"}}`.
+
+Because of the above, **the flattened form must not be used as a security boundary.** Validating, filtering or deduplicating flattened keys and then unflattening the result is unsafe: a value may end up at a path other than the one which was checked. Run such checks on the JSON structure itself, or on the data after unflattening.
+
+json-flattener is continuously fuzzed by [Google OSS-Fuzz](https://github.com/google/oss-fuzz/tree/master/projects/json-flattener), which builds the `master` branch; the fuzz targets live in [`src/test/java/com/example`](src/test/java/com/example).
+
+## Version notes
+The full history is in [release-notes](release-notes).
+
+| Version | Change |
+| --- | --- |
+| v0.19.2 | `JakartaJsonCore` unflattens correctly (json-base 3.2.0); before, it returned `{}` or threw for every input |
+| v0.19.0 | [Size limits](#size-limits) |
+| v0.18.0 | Java 17 required; Jackson 3 becomes the default, Jackson 2 stays available as `JacksonJsonCore` |
+| v0.16.0 | json-base supports Jackson, Gson, org.json and Jakarta JSON-P |
+| v0.14.0 | `JsonFlattenerFactory` and `JsonUnflattenerFactory` |
+| v0.13.0 | `ignoreReservedCharacters()` |
+| v0.12.0 | `JsonCore`: a JSON library of your choice, or your own configuration of one |
+| v0.11.0 | `JsonUnflattener.unflatten(Map)` and `unflattenAsMap()` |
+| v0.10.0 | The Map from `flattenAsMap()` serializes to exactly the JSON from `flatten()` |
+| v0.9.0 | Java module |
+| v0.8.0 | `FlattenMode.KEEP_PRIMITIVE_ARRAYS`; `flattenAsMap(JsonValueBase)` since v0.8.1 |
+| v0.7.0 | Group ID changes from `com.github.wnameless` to `com.github.wnameless.json`; `JsonValueBase` input |
+| v0.6.0 | `StringEscapePolicy` `DEFAULT`, `ALL` and the `ALL_BUT_*` policies replace `NORMAL` and `ALL_UNICODES`; `DEFAULT` becomes the default |
+| v0.5.0 | `CharSequenceTranslatorFactory` for custom escaping |
+| v0.4.0 | `FlattenMode.MONGODB`; `KeyTransformer` |
+| v0.3.0 | Custom brackets; `Reader` input |
+| v0.2.0 | `FlattenMode`, `StringEscapePolicy`, custom separator, `PrintMode` |
