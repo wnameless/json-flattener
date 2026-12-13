@@ -61,6 +61,7 @@ See [Choosing a JSON library](#choosing-a-json-library) for how to switch.
 ## Usage
 
 ### Inputs and outputs
+
 | | Input | Output |
 | --- | --- | --- |
 | `JsonFlattener` | a JSON `String`, a `Reader`, or a parsed tree (`JsonValueBase`) | `flatten()`: a JSON `String`<br>`flattenAsMap()`: a `Map<String, Object>` |
@@ -88,6 +89,7 @@ new JsonFlattener("[[123]]").withFlattenMode(FlattenMode.KEEP_ARRAYS).flattenAsM
 ```
 
 ### FlattenMode
+
 | Mode | `{"a":{"b":[1,[2,3],{"c":4}]}}` flattens to |
 | --- | --- |
 | `NORMAL` (default) | `{"a.b[0]":1,"a.b[1][0]":2,"a.b[1][1]":3,"a.b[2].c":4}` |
