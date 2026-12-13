@@ -2,7 +2,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.github.wnameless.json</groupId>
   <artifactId>json-flattener</artifactId>
-  <version>0.19.2</version>
+  <version>0.19.3-SNAPSHOT</version>
 
   <name>json-flattener</name>
   <description>A Java library which flattens nested JSON objects and arrays into a single level of key-value pairs, and unflattens them back</description>
@@ -21,7 +21,7 @@
     <connection>scm:git:git@github.com:wnameless/json-flattener.git</connection>
     <developerConnection>scm:git:git@github.com:wnameless/json-flattener.git</developerConnection>
     <url>https://github.com/wnameless/json-flattener</url>
-    <tag>json-flattener-0.19.2</tag>
+    <tag>HEAD</tag>
   </scm>
 
   <developers>
