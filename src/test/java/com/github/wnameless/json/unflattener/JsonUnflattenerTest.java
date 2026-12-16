@@ -609,6 +609,35 @@ public class JsonUnflattenerTest {
   }
 
   @Test
+  public void testKeyWithoutAnyKeyPart() {
+    // A key of separators and brackets alone, the empty key included, is split into no key part,
+    // which left the unflattener without an object key and without an array index, with nowhere
+    // to put the value, and threw NullPointerException
+    for (FlattenMode mode : FlattenMode.values()) {
+      assertEquals("{\"\":1}", new JsonUnflattener("{\"\":1}").withFlattenMode(mode).unflatten(),
+          "mode=" + mode);
+      assertEquals(toMap("{\"\":1}"),
+          new JsonUnflattener("{\"\":1}").withFlattenMode(mode).unflattenAsMap(), "mode=" + mode);
+    }
+    for (String key : new String[] {"[", "]", ".", "[]", "..", "]["}) {
+      assertEquals("{\"\":1}", JsonUnflattener.unflatten("{\"" + key + "\":1}"), "key=" + key);
+    }
+    assertEquals("{\"a\":1,\"\":2}", JsonUnflattener.unflatten("{\"a\":1,\"\":2}"));
+    assertEquals("{\"\":1}", JsonUnflattener.unflatten(Collections.singletonMap("", 1)));
+  }
+
+  @Test
+  public void testEmptyStringKeyAtRootInMongodbMode() {
+    // MONGODB mode writes an empty key as is instead of bracket-quoting it, so this is a key the
+    // flattener produces itself
+    String json = "{\"\":1}";
+    String flattened = new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).flatten();
+    assertEquals(json, flattened);
+    assertEquals(json,
+        new JsonUnflattener(flattened).withFlattenMode(FlattenMode.MONGODB).unflatten());
+  }
+
+  @Test
   public void testComplexKeyWithLineTerminator() {
     // Issue: a complex key containing a line terminator and array-index-like text was split as
     // if "[7]" were an array index, because "." in the regex does not match line terminators
