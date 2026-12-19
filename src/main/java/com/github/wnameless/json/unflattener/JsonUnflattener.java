@@ -410,7 +410,14 @@ public final class JsonUnflattener {
 
       KeyTokenizer keyParts =
           new KeyTokenizer(key, flattenMode.equals(MONGODB), separator, leftBracket, rightBracket);
-      for (String keyPart = keyParts.next(); keyPart != null; keyPart = keyParts.next()) {
+      // A character which belongs to no part is dropped, ex: the left bracket of "a[" leaves the
+      // key "a", so a key made of such characters alone, the empty key included, is the empty key.
+      // It still needs that one part: without it neither an object key nor an array index is set
+      // below, and the value has nowhere to go
+      String firstKeyPart = keyParts.next();
+      if (firstKeyPart == null) firstKeyPart = "";
+
+      for (String keyPart = firstKeyPart; keyPart != null; keyPart = keyParts.next()) {
         isTrue(++depth <= maxNestingDepth, "Key nesting depth exceeds the maximum allowed(%d)",
             maxNestingDepth);
 

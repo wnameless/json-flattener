@@ -202,3 +202,6 @@ Version 0.19.2
 * Upgrade json-base to 3.2.0, which fixes JsonUnflattener with JakartaJsonCore returning {} or throwing IndexOutOfBoundsException for every input(ex: {"a.b":1} unflattened to {} instead of {"a":{"b":1}})
 * Fix flattening a number with a huge exponent hanging with JakartaJsonCore or a Jackson3JsonCore set to USE_BIG_DECIMAL_FOR_FLOATS, an integer with an exponent above 1000 is now kept in exponent form instead of being written out in full(ex: {"a":1e100000000} took over a minute with JakartaJsonCore, {"a":1e1001} now flattens to {"a":1E+1001} instead of 1002 digits)
 * With OrgJsonCore, an integer written with an exponent is now flattened as a plain integer, and flattenAsMap returns a decimal as a Double instead of a BigDecimal, as with the other JsonCores(ex: {"a":1e2,"b":1.5} flattens to {"a":100,"b":1.5} instead of {"a":1E+2,"b":1.5})
+
+Version 0.19.3
+* Fix the NullPointerException when unflattening a key which is split into no key part at all, such a key is now read as the empty key, ex: the empty key MONGODB mode flattens {"":1} to, or a key of separators and brackets alone in the other modes({"":1}, {"[":1}, {".":1})
