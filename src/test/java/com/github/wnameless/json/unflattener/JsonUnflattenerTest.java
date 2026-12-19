@@ -682,6 +682,28 @@ public class JsonUnflattenerTest {
   }
 
   @Test
+  public void testMongodbModeKeyPartOfBracketedDigits() {
+    // A part of [digits] was read as an array index in MONGODB mode, where the brackets are
+    // ordinary key characters, and extractIndex then parsed the whole part with Integer.valueOf
+    assertEquals("{\"[0]\":1}",
+        new JsonUnflattener("{\"[0]\":1}").withFlattenMode(FlattenMode.MONGODB).unflatten());
+    assertEquals("{\"a\":{\"[ 7 ]\":{\"b\":1}}}", new JsonUnflattener("{\"a.[ 7 ].b\":1}")
+        .withFlattenMode(FlattenMode.MONGODB).unflatten());
+
+    String json = "{\"[7]\":{\"b]c\":false}}";
+    String flattened = new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB)
+        .ignoreReservedCharacters().flatten();
+    assertEquals("{\"[7].b]c\":false}", flattened);
+    assertEquals(json,
+        new JsonUnflattener(flattened).withFlattenMode(FlattenMode.MONGODB).unflatten());
+
+    // A part of digits only is still an index, and NORMAL mode still reads the bracketed form
+    assertEquals("{\"a\":[null,1]}",
+        new JsonUnflattener("{\"a.1\":1}").withFlattenMode(FlattenMode.MONGODB).unflatten());
+    assertEquals("[1]", JsonUnflattener.unflatten("{\"[0]\":1}"));
+  }
+
+  @Test
   public void testUnflattenMapWithControlCharacters() {
     // The Map constructor serializes through StringEscapePolicy.DEFAULT, which used to leave
     // control characters other than \b \t \n \f \r unescaped and produce invalid JSON

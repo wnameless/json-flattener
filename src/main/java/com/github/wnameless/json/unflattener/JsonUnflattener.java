@@ -495,9 +495,12 @@ public final class JsonUnflattener {
           KeyTokenizer.removeBracketsAndWhitespace(keyPart, leftBracket, rightBracket));
   }
 
+  // In MONGODB mode an array index is a key part of digits only and the brackets are ordinary key
+  // characters, ex: "a[7]" is the key a[7], so "[7]" is the key [7] and not the index 7, which
+  // extractIndex could not read anyway: its MONGODB form parses the part as it stands
   private boolean isJsonArray(String keyPart) {
-    return KeyTokenizer.isBracketedIndex(keyPart, leftBracket, rightBracket)
-        || (flattenMode.equals(MONGODB) && KeyTokenizer.isNaturalNumber(keyPart));
+    return flattenMode.equals(MONGODB) ? KeyTokenizer.isNaturalNumber(keyPart)
+        : KeyTokenizer.isBracketedIndex(keyPart, leftBracket, rightBracket);
   }
 
   private JsonArrayCore<?> findOrCreateJsonArray(String key, JsonValueCore<?> currentVal,
