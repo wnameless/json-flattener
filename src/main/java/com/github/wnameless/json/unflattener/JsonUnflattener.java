@@ -410,15 +410,19 @@ public final class JsonUnflattener {
 
       KeyTokenizer keyParts =
           new KeyTokenizer(key, flattenMode.equals(MONGODB), separator, leftBracket, rightBracket);
-      for (String keyPart = keyParts.next(); keyPart != null; keyPart = keyParts.next()) {
+      // The empty key has no parts to split, it is an object key by itself
+      String firstPart = key.isEmpty() ? key : keyParts.next();
+      isTrue(firstPart != null, "Key(%s) contains neither an object key nor an array index", key);
+      for (String keyPart = firstPart; keyPart != null; keyPart = keyParts.next()) {
         isTrue(++depth <= maxNestingDepth, "Key nesting depth exceeds the maximum allowed(%d)",
             maxNestingDepth);
 
+        Integer partIdx = arrayIndexOf(keyPart);
         if (objKey != null ^ aryIdx != null) {
-          if (isJsonArray(keyPart)) {
+          if (partIdx != null) {
             currentVal = findOrCreateJsonArray(key, currentVal, objKey, aryIdx, budget).asValue();
             objKey = null;
-            aryIdx = extractIndex(keyPart);
+            aryIdx = partIdx;
           } else { // JSON object
             if (flattened.get(key).isArray()) { // KEEP_ARRAYS mode
               flattened.set(key, unflattenArray(flattened.get(key).asArray(), budget));
@@ -430,8 +434,8 @@ public final class JsonUnflattener {
         }
 
         if (objKey == null && aryIdx == null) {
-          if (isJsonArray(keyPart)) {
-            aryIdx = extractIndex(keyPart);
+          if (partIdx != null) {
+            aryIdx = partIdx;
             if (currentVal == null) currentVal = jsonCore.parse("[]").asValue();
           } else { // JSON object
             objKey = extractKey(keyPart);
@@ -487,17 +491,16 @@ public final class JsonUnflattener {
     return keyTrans != null ? keyTrans.transform(keyPart) : keyPart;
   }
 
-  private Integer extractIndex(String keyPart) {
-    if (flattenMode.equals(MONGODB))
-      return Integer.valueOf(keyPart);
-    else
-      return Integer.valueOf(
-          KeyTokenizer.removeBracketsAndWhitespace(keyPart, leftBracket, rightBracket));
-  }
-
-  private boolean isJsonArray(String keyPart) {
+  // Returns the array index the part stands for, or null if it is an object key. MONGODB mode
+  // writes an index as bare digits, and there brackets are ordinary key characters
+  private Integer arrayIndexOf(String keyPart) {
+    if (flattenMode.equals(MONGODB)) {
+      return KeyTokenizer.isNaturalNumber(keyPart) ? Integer.valueOf(keyPart) : null;
+    }
     return KeyTokenizer.isBracketedIndex(keyPart, leftBracket, rightBracket)
-        || (flattenMode.equals(MONGODB) && KeyTokenizer.isNaturalNumber(keyPart));
+        ? Integer.valueOf(
+            KeyTokenizer.removeBracketsAndWhitespace(keyPart, leftBracket, rightBracket))
+        : null;
   }
 
   private JsonArrayCore<?> findOrCreateJsonArray(String key, JsonValueCore<?> currentVal,

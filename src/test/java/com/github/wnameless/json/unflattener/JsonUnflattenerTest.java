@@ -609,6 +609,40 @@ public class JsonUnflattenerTest {
   }
 
   @Test
+  public void testEmptyKey() {
+    for (FlattenMode mode : FlattenMode.values()) {
+      for (String json : new String[] {"{\"\":1}", "{\"a\":1,\"\":2}", "{\"\":[]}"}) {
+        assertEquals(json, new JsonUnflattener(json).withFlattenMode(mode).unflatten());
+        assertEquals(toMap(json), new JsonUnflattener(json).withFlattenMode(mode).unflattenAsMap());
+        String flattened = new JsonFlattener(json).withFlattenMode(mode).flatten();
+        assertEquals(json, new JsonUnflattener(flattened).withFlattenMode(mode).unflatten());
+      }
+    }
+    assertEquals("{\"\":1}", JsonUnflattener.unflatten(Collections.singletonMap("", 1)));
+    // It is transformed as any other object key
+    assertEquals("{\"empty\":1}", new JsonUnflattener("{\"\":1}")
+        .withKeyTransformer(k -> k.isEmpty() ? "empty" : k).unflatten());
+    // It is an object key, so it conflicts with an array at the root
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> JsonUnflattener.unflatten("{\"[0]\":1,\"\":2}"));
+    assertEquals("Key() conflicts with another key: it needs an object where another key has put"
+        + " an array", e.getMessage());
+  }
+
+  @Test
+  public void testKeyOfSeparatorsAndBracketsOnly() {
+    for (String key : new String[] {".", "[", "]", "[]", "..", "]["}) {
+      for (String json : new String[] {"{\"" + key + "\":1}", "{\"a\":1,\"" + key + "\":2}",
+          "{\"[0]\":1,\"" + key + "\":2}"}) {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> JsonUnflattener.unflatten(json), json);
+        assertEquals("Key(" + key + ") contains neither an object key nor an array index",
+            e.getMessage());
+      }
+    }
+  }
+
+  @Test
   public void testComplexKeyWithLineTerminator() {
     // Issue: a complex key containing a line terminator and array-index-like text was split as
     // if "[7]" were an array index, because "." in the regex does not match line terminators
@@ -677,6 +711,24 @@ public class JsonUnflattenerTest {
     String flattened = new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB)
         .ignoreReservedCharacters().flatten();
     assertEquals("{\"a[7].b]c\":false}", flattened);
+    assertEquals(json,
+        new JsonUnflattener(flattened).withFlattenMode(FlattenMode.MONGODB).unflatten());
+  }
+
+  @Test
+  public void testMongodbModeBracketedDigitsAreAnObjectKey() {
+    for (String[] pair : new String[][] {{"{\"[0]\":1}", "{\"[0]\":1}"},
+        {"{\"a.[ 7 ].b\":1}", "{\"a\":{\"[ 7 ]\":{\"b\":1}}}"},
+        {"{\"a.1.[0]\":1}", "{\"a\":[null,{\"[0]\":1}]}"},
+        {"{\"[0]\":1,\"\":2}", "{\"[0]\":1,\"\":2}"}}) {
+      assertEquals(pair[1],
+          new JsonUnflattener(pair[0]).withFlattenMode(FlattenMode.MONGODB).unflatten());
+    }
+
+    String json = "{\"[7]\":{\"b]c\":false}}";
+    String flattened = new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB)
+        .ignoreReservedCharacters().flatten();
+    assertEquals("{\"[7].b]c\":false}", flattened);
     assertEquals(json,
         new JsonUnflattener(flattened).withFlattenMode(FlattenMode.MONGODB).unflatten());
   }
