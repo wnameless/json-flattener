@@ -363,8 +363,8 @@ public final class JsonUnflattener {
         maxArrayElements != null ? maxArrayElements : ARRAY_PADDING_ALLOWANCE + totalKeyLength());
   }
 
-  // Objects inside a kept array are unflattened again for every part of the key holding them, so
-  // the allowance is measured once over every key of the whole input
+  // Objects inside kept arrays share the budget of the whole input, so the allowance is measured
+  // once over every key, theirs included
   private long totalKeyLength() {
     long length = 0;
     Deque<JsonValueCore<?>> pending = new ArrayDeque<>();
@@ -424,9 +424,6 @@ public final class JsonUnflattener {
             objKey = null;
             aryIdx = partIdx;
           } else { // JSON object
-            if (flattened.get(key).isArray()) { // KEEP_ARRAYS mode
-              flattened.set(key, unflattenArray(flattened.get(key).asArray(), budget));
-            }
             currentVal = findOrCreateJsonObject(key, currentVal, objKey, aryIdx, budget).asValue();
             objKey = extractKey(keyPart);
             aryIdx = null;
@@ -495,12 +492,23 @@ public final class JsonUnflattener {
   // writes an index as bare digits, and there brackets are ordinary key characters
   private Integer arrayIndexOf(String keyPart) {
     if (flattenMode.equals(MONGODB)) {
-      return KeyTokenizer.isNaturalNumber(keyPart) ? Integer.valueOf(keyPart) : null;
+      return KeyTokenizer.isNaturalNumber(keyPart) ? parseIndex(keyPart) : null;
     }
     return KeyTokenizer.isBracketedIndex(keyPart, leftBracket, rightBracket)
-        ? Integer.valueOf(
+        ? parseIndex(
             KeyTokenizer.removeBracketsAndWhitespace(keyPart, leftBracket, rightBracket))
         : null;
+  }
+
+  // An index beyond the int range is beyond every array as well, so it fails like any other index
+  // which is too large
+  private static Integer parseIndex(String digits) {
+    try {
+      return Integer.valueOf(digits);
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException(
+          "Array index(" + digits + ") exceeds the allowed number of array elements", e);
+    }
   }
 
   private JsonArrayCore<?> findOrCreateJsonArray(String key, JsonValueCore<?> currentVal,
@@ -586,16 +594,11 @@ public final class JsonUnflattener {
   private void setUnflattenedValue(JsonObjectCore<?> flattened, String key,
       JsonValueCore<?> currentVal, String objKey, Integer aryIdx, ArrayPaddingBudget budget) {
     JsonValueCore<?> val = flattened.get(key);
+    // The objects inside a kept array are flattened as well. They must be unflattened only once,
+    // or a key like "a.b", which the first time restores from ["a.b"], is split the second time
+    if (val.isArray()) val = unflattenArray(val.asArray(), budget).asValue();
     if (objKey != null) {
-      if (val.isArray()) {
-        JsonArrayCore<?> jsonArray = jsonCore.parse("[]").asArray();
-        for (JsonValueCore<?> arrayVal : val.asArray()) {
-          jsonArray.add(newJsonUnflattener(arrayVal).unflattenToValue(budget));
-        }
-        objectOnPath(key, currentVal).set(objKey, jsonArray);
-      } else {
-        objectOnPath(key, currentVal).set(objKey, val);
-      }
+      objectOnPath(key, currentVal).set(objKey, val);
     } else { // aryIdx != null
       // Kept as two calls: JakartaJsonCore returns a new copy from every asArray(), so one shared
       // copy would change what it unflattens to, not only which exception it throws

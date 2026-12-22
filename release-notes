@@ -207,3 +207,6 @@ Version 0.19.3
 * Fix JsonUnflattener throwing NullPointerException, or reporting a key conflict which does not exist, for the empty key, which MONGODB mode writes as is(ex: {"":1} flattened to {"":1} in MONGODB mode, which then failed to unflatten)
 * Throw IllegalArgumentException naming the key, instead of NullPointerException, when JsonUnflattener meets a flattened key made of unwrapped separators and brackets only outside MONGODB mode(ex: {".":1} or {"[":1})
 * Fix JsonUnflattener throwing NumberFormatException in MONGODB mode for a key part of digits in brackets, which is now an object key like any other part with brackets(ex: {"[0]":1} threw, while {"a[0]":1} unflattened to {"a[0]":1})
+* Report an array index beyond the int range as an array index which exceeds the allowed number of array elements, instead of throwing NumberFormatException(ex: {"[99999999999]":1})
+* Fix JsonUnflattener unflattening the objects inside a kept array once for every object key on the path to the array, which split keys containing the separator and applied the KeyTransformer repeatedly(ex: {"a":{"b":[{"c.d":1}]}} in KEEP_ARRAYS mode came back as {"a":{"b":[{"c":{"d":1}}]}})
+* Unflatten the objects inside an array whose key ends with an index, as for any other array(ex: {"a[0]":[{"b.c":1}]} unflattened to {"a":[[{"b.c":1}]]}, now {"a":[[{"b":{"c":1}}]]})

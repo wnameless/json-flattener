@@ -734,6 +734,36 @@ public class JsonUnflattenerTest {
   }
 
   @Test
+  public void testObjectsInKeptArraysAreUnflattenedOnce() {
+    // They were unflattened again for every object key on the path to the array
+    for (String json : new String[] {"{\"a\":[{\"c.d\":1}]}", "{\"a\":{\"b\":[{\"c.d\":1}]}}",
+        "{\"a\":{\"b\":{\"x\":[[{\"c.d\":1}]]}}}"}) {
+      String flattened =
+          new JsonFlattener(json).withFlattenMode(FlattenMode.KEEP_ARRAYS).flatten();
+      assertEquals(json,
+          new JsonUnflattener(flattened).withFlattenMode(FlattenMode.KEEP_ARRAYS).unflatten());
+    }
+    assertEquals("{\"a!\":{\"b!\":{\"c!\":[{\"k!\":1}]}}}",
+        new JsonUnflattener("{\"a.b.c\":[{\"k\":1}]}").withFlattenMode(FlattenMode.KEEP_ARRAYS)
+            .withKeyTransformer(k -> k + "!").unflatten());
+    // An array below an index is handled the same way
+    assertEquals("{\"a\":[[{\"b\":{\"c\":1}}]]}",
+        JsonUnflattener.unflatten("{\"a[0]\":[{\"b.c\":1}]}"));
+  }
+
+  @Test
+  public void testArrayIndexBeyondIntRange() {
+    for (FlattenMode mode : new FlattenMode[] {FlattenMode.NORMAL, FlattenMode.MONGODB}) {
+      String key = mode == FlattenMode.MONGODB ? "a.99999999999" : "a[99999999999]";
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+          () -> new JsonUnflattener("{\"" + key + "\":1}").withFlattenMode(mode).unflatten());
+      assertEquals(IllegalArgumentException.class, e.getClass());
+      assertEquals("Array index(99999999999) exceeds the allowed number of array elements",
+          e.getMessage());
+    }
+  }
+
+  @Test
   public void testUnflattenMapWithControlCharacters() {
     // The Map constructor serializes through StringEscapePolicy.DEFAULT, which used to leave
     // control characters other than \b \t \n \f \r unescaped and produce invalid JSON

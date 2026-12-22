@@ -287,6 +287,8 @@ JsonFlattenerFactory factory = new JsonFlattenerFactory(jf -> jf.withMaxTotalKey
 | Case | Example |
 | --- | --- |
 | `MONGODB` mode: an object key which looks like an array index | `{"a":{"1":2}}` -> `{"a.1":2}` -> `{"a":[null,2]}` |
+| `MONGODB` mode: an array at the root | `[{"a":1}]` -> `{".0.a":1}` -> `{"":[{"a":1}]}` |
+| `MONGODB` mode: a key with brackets directly below an empty key | `{"":{"a[1]":1}}` -> `{"[\"a[1]\"]":1}` -> `{"a[1]":1}` |
 | A key containing a double quote followed by `]` | `{"a\"].b":1}` -> `{"[\"a\"].b\"]":1}` -> `{"a":{"b\"":1}}` |
 | Different settings for flattening and unflattening | `{"a":{"b":1}}` -> `{"a.b":1}` -> `{"a.b":1}` when unflattened with separator `,` |
 | `ignoreReservedCharacters()` | `{"a.b":1}` in MONGODB mode -> `{"a.b":1}` -> `{"a":{"b":1}}` |
