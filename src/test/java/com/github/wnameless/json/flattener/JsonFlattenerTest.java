@@ -706,13 +706,52 @@ public class JsonFlattenerTest {
     assertEquals("Total length of flattened keys exceeds the maximum allowed(10000000)",
         e.getMessage());
     assertThrows(IllegalArgumentException.class, () -> new JsonFlattener(json).flattenAsMap());
+    // A parsed value has no text, so the shortest JSON which gives it is measured instead
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new GsonJsonCore().parse(json)).flattenAsMap());
     assertEquals(2109,
         new JsonFlattener(json).withMaxTotalKeyLength(Long.MAX_VALUE).flattenAsMap().size());
   }
 
   @Test
+  public void testTotalKeyLengthLimitMeasuresInputText() throws IOException {
+    // The limit was taken from the parsed value written back as JSON, which can be far longer than
+    // the input: Gson reads every comma of [,,,] as a null, and 1e300 becomes a 301-digit integer.
+    // Such input slipped past the limit and ran out of memory(OSS-Fuzz issue 596464741)
+    String nulls = "{\"" + "k".repeat(400) + "\":[" + ",".repeat(30_000) + "]}";
+    String numbers =
+        "{\"" + "k".repeat(3000) + "\":[" + String.join(",", Collections.nCopies(4000, "1e300")) + "]}";
+
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new GsonJsonCore(), nulls).flattenAsMap());
+    assertEquals("Total length of flattened keys exceeds the maximum allowed(10000000)",
+        e.getMessage());
+    assertThrows(IllegalArgumentException.class, () -> new JsonFlattener(numbers).flattenAsMap());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new GsonJsonCore(), numbers).flattenAsMap());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new StringReader(numbers)).flattenAsMap());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new GsonJsonCore().parse(nulls)).flattenAsMap());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new GsonJsonCore(), new StringReader(nulls)).flattenAsMap());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattener(new Jackson3JsonCore().parse(numbers)).flattenAsMap());
+    // A parsed value given with a JsonCore is measured as a parsed value too, not as its JSON
+    // written back, which spells out every null
+    assertThrows(IllegalArgumentException.class, () -> new JsonFlattener(new GsonJsonCore(),
+        new GsonJsonCore().parse(nulls)).flattenAsMap());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonFlattenerFactory(jf -> {}, new GsonJsonCore())
+            .build(new GsonJsonCore().parse(nulls)).flattenAsMap());
+
+    assertEquals(4000,
+        new JsonFlattener(numbers).withMaxTotalKeyLength(Long.MAX_VALUE).flattenAsMap().size());
+  }
+
+  @Test
   public void testTotalKeyLengthLimitScalesWithInput() {
-    // Past 10 million characters, the keys may total 100 times the minified input
+    // Past 10 million characters, the keys may total 100 times the input
     int fields = 13000;
     StringBuilder sb = new StringBuilder();
     long digits = 0;

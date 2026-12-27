@@ -210,3 +210,6 @@ Version 0.19.3
 * Report an array index beyond the int range as an array index which exceeds the allowed number of array elements, instead of throwing NumberFormatException(ex: {"[99999999999]":1})
 * Fix JsonUnflattener unflattening the objects inside a kept array once for every object key on the path to the array, which split keys containing the separator and applied the KeyTransformer repeatedly(ex: {"a":{"b":[{"c.d":1}]}} in KEEP_ARRAYS mode came back as {"a":{"b":[{"c":{"d":1}}]}})
 * Unflatten the objects inside an array whose key ends with an index, as for any other array(ex: {"a[0]":[{"b.c":1}]} unflattened to {"a":[[{"b.c":1}]]}, now {"a":[[{"b":{"c":1}}]]})
+
+Version 0.19.4
+* Fix JsonFlattener running out of memory on input which got past the limit on the total length of flattened keys, which is now measured on the input text instead of the parsed JSON written back, since a number with an exponent or an empty array element read as null by GsonJsonCore or OrgJsonCore is written back far longer(ex: {"<3,000-character key>":[1e300,1e300,...]} of 27 KB flattened to 12 million characters of keys, and to hundreds of millions at 128 KB, now stops at 10 million)

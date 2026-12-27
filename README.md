@@ -267,7 +267,7 @@ Flattened keys repeat the full path of every value, and an index in a key makes 
 
 | Limit | Default | Override |
 | --- | --- | --- |
-| Total length of all flattened keys | 100 times the minified input, at least 10,000,000 characters | `JsonFlattener#withMaxTotalKeyLength(long)` |
+| Total length of all flattened keys | 100 times the length of the input JSON text, at least 10,000,000 characters; for a parsed `JsonValueBase`, the shortest JSON text that could give it | `JsonFlattener#withMaxTotalKeyLength(long)` |
 | Array elements created from indexed keys, padded nulls included | total length of all keys in the input plus 10,000 | `JsonUnflattener#withMaxArrayElements(long)` |
 | Parts of a single key, which become nesting levels | 500 | `JsonUnflattener#withMaxNestingDepth(int)` |
 

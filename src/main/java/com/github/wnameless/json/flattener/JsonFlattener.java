@@ -26,6 +26,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.text.StringEscapeUtils;
@@ -115,6 +116,8 @@ public final class JsonFlattener {
   private static final JsonCore<?> jsonCore = new Jackson3JsonCore();
   private final Deque<IndexedPeekIterator<?>> elementIters = new ArrayDeque<>();
   private final JsonValueBase<?> source;
+  // Length of the JSON text the source was parsed from, or -1 when a parsed value was given
+  private final long inputLength;
 
   private JsonifyLinkedHashMap<String, Object> flattenedMap;
 
@@ -133,18 +136,23 @@ public final class JsonFlattener {
   // Every leaf repeats the whole key path, so the output can grow quadratically with the input, ex:
   // a 40 KB key over 88 KB of fields flattens to 480 million characters. Real JSON measured at most
   // 6 times its minified length in keys and synthetic worst cases about 30 times, so the total key
-  // length is capped at 100 times the input, and never below 10 million characters
+  // length is capped at 100 times the input text, and never below 10 million characters. The text
+  // is measured as given: the parsed value can be far larger, ex: a 6-character 1e300 becomes a
+  // 301-digit integer, and Gson or org.json read the 1-character gap in [,] as null(OSS-Fuzz issue
+  // 596464741)
   private static final long DEFAULT_KEY_LENGTH_FLOOR = 10_000_000;
   private static final long DEFAULT_KEY_LENGTH_RATIO = 100;
 
   private static final class KeyLengthBudget {
     private final JsonValueBase<?> source;
+    private final long inputLength;
     private long limit;
     private boolean sized;
     private long used;
 
-    private KeyLengthBudget(JsonValueBase<?> source, Long maxTotalKeyLength) {
+    private KeyLengthBudget(JsonValueBase<?> source, long inputLength, Long maxTotalKeyLength) {
       this.source = source;
+      this.inputLength = inputLength;
       sized = maxTotalKeyLength != null;
       limit = sized ? maxTotalKeyLength : DEFAULT_KEY_LENGTH_FLOOR;
     }
@@ -153,10 +161,12 @@ public final class JsonFlattener {
       used += keyLength;
       if (used <= limit) return;
 
-      // Measuring the input costs a full walk, so it is deferred until the floor is passed
+      // A parsed value has no text to measure, and the walk it takes instead is deferred until the
+      // floor is passed
       if (!sized) {
         sized = true;
-        limit = Math.max(limit, DEFAULT_KEY_LENGTH_RATIO * minifiedLength(source));
+        long input = inputLength >= 0 ? inputLength : minimumLength(source);
+        limit = Math.max(limit, DEFAULT_KEY_LENGTH_RATIO * input);
       }
       isTrue(used <= limit, "Total length of flattened keys exceeds the maximum allowed(%d)",
           limit);
@@ -189,8 +199,10 @@ public final class JsonFlattener {
     }
   }
 
-  // Length of the JSON written without whitespace, escapes aside
-  private static long minifiedLength(JsonValueBase<?> json) {
+  // The shortest JSON text which can parse to the value, so the value cannot claim a longer input
+  // than it came from: quotes and numbers may be shorter than their parsed form, and Gson or org.json
+  // read an empty array element as null. Escapes only make the text longer
+  private static long minimumLength(JsonValueBase<?> json) {
     long length = 0;
     Deque<JsonValueBase<?>> pending = new ArrayDeque<>();
     pending.push(json);
@@ -199,7 +211,7 @@ public final class JsonFlattener {
       if (val.isObject()) {
         length += 1 + Math.max(val.asObject().size(), 1); // braces and commas
         for (var member : val.asObject()) {
-          length += member.getKey().length() + 3; // quotes and colon
+          length += member.getKey().length() + 1; // colon, the key may go unquoted
           pending.push(member.getValue());
         }
       } else if (val.isArray()) {
@@ -208,14 +220,12 @@ public final class JsonFlattener {
           pending.push(element);
         }
       } else if (val.isString()) {
-        length += val.asString().length() + 2;
-      } else if (val.isNumber()) {
-        length += val.asNumber().toString().length();
+        length += val.asString().length(); // the string may go unquoted
       } else if (val.isBoolean()) {
         length += val.asBoolean() ? 4 : 5;
-      } else {
-        length += 4; // null
-      }
+      } else if (val.isNumber()) {
+        length += 1; // a single digit, or an exponent form such as 1e300
+      } // null may be an empty array element
     }
     return length;
   }
@@ -243,8 +253,12 @@ public final class JsonFlattener {
    * @param json a {@link JsonValueBase}
    */
   public JsonFlattener(JsonValueBase<?> json) {
-    if (json == null) throw new NullPointerException();
-    source = json;
+    this(Objects.requireNonNull(json), -1);
+  }
+
+  private JsonFlattener(JsonValueBase<?> source, long inputLength) {
+    this.source = source;
+    this.inputLength = inputLength;
   }
 
   /**
@@ -254,7 +268,8 @@ public final class JsonFlattener {
    * @param json a JSON string
    */
   public JsonFlattener(JsonCore<?> jsonCore, JsonValueBase<?> json) {
-    source = jsonCore.parse(json.toJson());
+    // Measured as a parsed value: its JSON written back may be longer than the text it came from
+    this(jsonCore.parse(json.toJson()), -1);
   }
 
   /**
@@ -263,7 +278,7 @@ public final class JsonFlattener {
    * @param json a JSON string
    */
   public JsonFlattener(String json) {
-    source = jsonCore.parse(json);
+    this(jsonCore, json);
   }
 
   /**
@@ -273,7 +288,7 @@ public final class JsonFlattener {
    * @param json a JSON string
    */
   public JsonFlattener(JsonCore<?> jsonCore, String json) {
-    source = jsonCore.parse(json);
+    this(jsonCore.parse(json), json.length());
   }
 
   /**
@@ -283,7 +298,7 @@ public final class JsonFlattener {
    * @throws IOException if the jsonReader cannot be read
    */
   public JsonFlattener(Reader jsonReader) throws IOException {
-    source = jsonCore.parse(jsonReader);
+    this(jsonCore, jsonReader);
   }
 
   /**
@@ -294,7 +309,34 @@ public final class JsonFlattener {
    * @throws IOException if the jsonReader cannot be read
    */
   public JsonFlattener(JsonCore<?> jsonCore, Reader jsonReader) throws IOException {
-    source = jsonCore.parse(jsonReader);
+    this(jsonCore, new CountingReader(jsonReader));
+  }
+
+  private JsonFlattener(JsonCore<?> jsonCore, CountingReader jsonReader) throws IOException {
+    this(jsonCore.parse(jsonReader), jsonReader.count);
+  }
+
+  // Counts the characters a JsonCore reads, so the input is measured as given while it streams;
+  // closing is left to the JsonCore, as before
+  private static final class CountingReader extends Reader {
+    private final Reader in;
+    private long count;
+
+    private CountingReader(Reader in) {
+      this.in = Objects.requireNonNull(in);
+    }
+
+    @Override
+    public int read(char[] cbuf, int off, int len) throws IOException {
+      int n = in.read(cbuf, off, len);
+      if (n > 0) count += n;
+      return n;
+    }
+
+    @Override
+    public void close() throws IOException {
+      in.close();
+    }
   }
 
   /**
@@ -420,9 +462,11 @@ public final class JsonFlattener {
    * quadratically with the input; when the limit is exceeded, an {@link IllegalArgumentException}
    * is thrown.<br>
    * <br>
-   * By default, the total length is limited to 100 times the length of the minified input JSON,
-   * and never below 10,000,000 characters, which is far above what ordinary JSON needs. Use
-   * {@link Long#MAX_VALUE} to remove the limit.
+   * By default, the total length is limited to 100 times the length of the input JSON text, and
+   * never below 10,000,000 characters, which is far above what ordinary JSON needs. A
+   * {@link JsonFlattener} created from a parsed {@link JsonValueBase} has no text, so the shortest
+   * JSON text that could give the value is used instead. Use {@link Long#MAX_VALUE} to remove the
+   * limit.
    * 
    * @param maxTotalKeyLength the maximum total length of all flattened keys
    * @return this {@link JsonFlattener}
@@ -478,7 +522,7 @@ public final class JsonFlattener {
     if (flattenedMap != null) return flattenedMap;
 
     UnrestorableKeys unrestorable = new UnrestorableKeys();
-    flattenWithBudget(new KeyLengthBudget(source, maxTotalKeyLength), unrestorable);
+    flattenWithBudget(new KeyLengthBudget(source, inputLength, maxTotalKeyLength), unrestorable);
     unrestorable.warn();
     return flattenedMap;
   }
