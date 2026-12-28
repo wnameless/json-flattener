@@ -298,6 +298,18 @@ public class JsonUnflattenerTest {
     } catch (IllegalArgumentException e) {
       assertEquals("Separator(]) is already used in brackets", e.getMessage());
     }
+    try {
+      new JsonUnflattener(json).withSeparator('\uD83D');
+      fail();
+    } catch (IllegalArgumentException e) {
+      assertEquals("Separator cannot be a lone surrogate(\\uD83D)", e.getMessage());
+    }
+    try {
+      new JsonUnflattener(json).withSeparator('\uDE00');
+      fail();
+    } catch (IllegalArgumentException e) {
+      assertEquals("Separator cannot be a lone surrogate(\\uDE00)", e.getMessage());
+    }
 
     // Map
     try {
@@ -390,6 +402,18 @@ public class JsonUnflattenerTest {
       fail();
     } catch (IllegalArgumentException e) {
       assertEquals("Right bracket contains illegal character(.)", e.getMessage());
+    }
+    try {
+      new JsonUnflattener(json).withLeftAndRightBrackets('\uD83D', ']');
+      fail();
+    } catch (IllegalArgumentException e) {
+      assertEquals("Left bracket cannot be a lone surrogate(\\uD83D)", e.getMessage());
+    }
+    try {
+      new JsonUnflattener(json).withLeftAndRightBrackets('[', '\uDE00');
+      fail();
+    } catch (IllegalArgumentException e) {
+      assertEquals("Right bracket cannot be a lone surrogate(\\uDE00)", e.getMessage());
     }
 
     // Map
