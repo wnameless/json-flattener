@@ -130,7 +130,7 @@ new JsonFlattener(json).withFlattenMode(FlattenMode.MONGODB).ignoreReservedChara
 ```
 
 ### Separator and brackets
-The separator (default `.`) and the brackets around array indices (default `[` and `]`) can be any characters:
+The separator (default `.`) and the brackets around array indices (default `[` and `]`) can be any characters other than a double quote, whitespace and a lone surrogate:
 ```java
 String flattened = new JsonFlattener("{\"abc\":{\"def\":[123]}}")
     .withSeparator('*')

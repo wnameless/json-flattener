@@ -24,6 +24,7 @@ import java.io.Reader;
 import java.lang.System.Logger.Level;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -369,13 +370,14 @@ public final class JsonFlattener {
    * A fluent setter to setup the separator within a key in the flattened JSON. The default
    * separator is a dot(.).
    * 
-   * @param separator any character
+   * @param separator any character but a double quote, whitespace or a lone surrogate
    * @return this {@link JsonFlattener}
    */
   public JsonFlattener withSeparator(char separator) {
     String separatorStr = String.valueOf(separator);
     isTrue(!separatorStr.matches("[\"\\s]"), "Separator contains illegal character(%s)",
         separatorStr);
+    isNotLoneSurrogate("Separator", separator);
     isTrue(!leftBracket.equals(separator) && !rightBracket.equals(separator),
         "Separator(%s) is already used in brackets", separatorStr);
 
@@ -388,12 +390,23 @@ public final class JsonFlattener {
     return "[\"\\s" + Pattern.quote(this.separator.toString()) + "]";
   }
 
+  // A lone surrogate is half of a character: written next to a key part which begins or ends with
+  // the other half, it joins that half into one code point, which JsonUnflattener no longer reads
+  // as the separator or a bracket, and wrapping the key part cannot help because the wrapping
+  // brackets sit next to the neighboring parts in turn
+  private static void isNotLoneSurrogate(String name, char c) {
+    isTrue(!Character.isSurrogate(c), "%s cannot be a lone surrogate(\\u%s)", name,
+        HexFormat.of().withUpperCase().toHexDigits(c));
+  }
+
   /**
    * A fluent setter to setup the left and right brackets within a key in the flattened JSON. The
    * default left and right brackets are left square bracket([) and right square bracket(]).
    * 
-   * @param leftBracket any character
-   * @param rightBracket any character
+   * @param leftBracket any character but a double quote, whitespace, the separator or a lone
+   *        surrogate
+   * @param rightBracket any character but a double quote, whitespace, the separator or a lone
+   *        surrogate
    * @return this {@link JsonFlattener}
    */
   public JsonFlattener withLeftAndRightBrackets(char leftBracket, char rightBracket) {
@@ -404,6 +417,8 @@ public final class JsonFlattener {
         "Left bracket contains illegal character(%s)", leftBracketStr);
     isTrue(!rightBracketStr.matches(illegalBracketsRegex()),
         "Right bracket contains illegal character(%s)", rightBracketStr);
+    isNotLoneSurrogate("Left bracket", leftBracket);
+    isNotLoneSurrogate("Right bracket", rightBracket);
 
     this.leftBracket = leftBracket;
     this.rightBracket = rightBracket;

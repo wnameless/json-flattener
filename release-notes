@@ -213,3 +213,6 @@ Version 0.19.3
 
 Version 0.19.4
 * Fix JsonFlattener running out of memory on input which got past the limit on the total length of flattened keys, which is now measured on the input text instead of the parsed JSON written back, since a number with an exponent or an empty array element read as null by GsonJsonCore or OrgJsonCore is written back far longer(ex: {"<3,000-character key>":[1e300,1e300,...]} of 27 KB flattened to 12 million characters of keys, and to hundreds of millions at 128 KB, now stops at 10 million)
+
+Version 0.19.5
+* Refuse a lone surrogate as the separator or a bracket of JsonFlattener and JsonUnflattener, instead of flattening keys which come back as another structure, since a lone surrogate written next to a key part which begins or ends with the other half becomes one code point and stops marking the structure of the key(ex: {"a\uD83Db":1} with withSeparator('\uD83D') flattened to {"a\uD83Db":1}, which unflattened to {"a":{"b":1}})
