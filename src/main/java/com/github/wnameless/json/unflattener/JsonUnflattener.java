@@ -297,7 +297,9 @@ public final class JsonUnflattener {
 
   /**
    * A fluent setter to limit how many levels a single key may nest, which replaces the default
-   * limit of 500. A key nested deeper throws an {@link IllegalArgumentException}.<br>
+   * limit of 500. A key nested deeper throws an {@link IllegalArgumentException}. The levels
+   * already used by an enclosing key and its kept array count towards the limit, so objects
+   * inside kept arrays cannot stack their keys past it.<br>
    * <br>
    * Every key part becomes one nesting level of the output. {@link #unflatten()} writes the output
    * with the {@link JsonCore}, so the JSON library's own limits apply as well, ex: Jackson 3 writes
@@ -354,7 +356,7 @@ public final class JsonUnflattener {
    * @return a JSON string of nested objects
    */
   public String unflatten() {
-    JsonValueCore<?> unflattened = unflattenToValue(newArrayPaddingBudget());
+    JsonValueCore<?> unflattened = unflattenToValue(newArrayPaddingBudget(), 0);
     return root.isObject() || root.isArray() ? writeByConfig(unflattened) : root.toString();
   }
 
@@ -389,9 +391,9 @@ public final class JsonUnflattener {
   // The unflattened structure is built once and handed over as is, so unflattenAsMap and the
   // objects inside kept arrays never write it out and parse it back: that round trip used to add
   // the reading limits of the JSON library, ex: Gson's 255 levels, to the writing ones
-  private JsonValueCore<?> unflattenToValue(ArrayPaddingBudget budget) {
+  private JsonValueCore<?> unflattenToValue(ArrayPaddingBudget budget, int baseDepth) {
     if (root.isArray()) {
-      return unflattenArray(root.asArray(), budget).asValue();
+      return unflattenArray(root.asArray(), budget, baseDepth + 1).asValue();
     }
     if (!root.isObject()) {
       return root;
@@ -406,7 +408,7 @@ public final class JsonUnflattener {
       JsonValueCore<?> currentVal = unflattened;
       String objKey = null;
       Integer aryIdx = null;
-      int depth = 0;
+      int depth = baseDepth;
 
       KeyTokenizer keyParts =
           new KeyTokenizer(key, flattenMode.equals(MONGODB), separator, leftBracket, rightBracket);
@@ -443,7 +445,7 @@ public final class JsonUnflattener {
         if (unflattened == null) unflattened = currentVal;
       }
 
-      setUnflattenedValue(flattened, key, currentVal, objKey, aryIdx, budget);
+      setUnflattenedValue(flattened, key, currentVal, objKey, aryIdx, budget, depth);
     }
 
     return unflattened;
@@ -455,7 +457,7 @@ public final class JsonUnflattener {
    * @return a Java Map of nested objects
    */
   public Map<String, Object> unflattenAsMap() {
-    JsonValueCore<?> unflattened = unflattenToValue(newArrayPaddingBudget());
+    JsonValueCore<?> unflattened = unflattenToValue(newArrayPaddingBudget(), 0);
     if (unflattened.isObject()) {
       return unflattened.asObject().toMap();
     } else {
@@ -465,15 +467,19 @@ public final class JsonUnflattener {
     }
   }
 
-  private JsonArrayCore<?> unflattenArray(JsonArrayCore<?> array, ArrayPaddingBudget budget) {
+  // arrayDepth is the nesting level of the array itself in the output
+  private JsonArrayCore<?> unflattenArray(JsonArrayCore<?> array, ArrayPaddingBudget budget,
+      int arrayDepth) {
+    isTrue(arrayDepth <= maxNestingDepth,
+        "Key nesting depth exceeds the maximum allowed(%d)", maxNestingDepth);
     JsonArrayCore<?> unflattenArray = jsonCore.parse("[]").asArray();
 
     for (JsonValueCore<?> value : array) {
       if (value.isArray()) {
-        unflattenArray.add(unflattenArray(value.asArray(), budget));
+        unflattenArray.add(unflattenArray(value.asArray(), budget, arrayDepth + 1));
       } else if (value.isObject()) {
         JsonValueCore<?> obj;
-        obj = newJsonUnflattener(value).unflattenToValue(budget);
+        obj = newJsonUnflattener(value).unflattenToValue(budget, arrayDepth);
         unflattenArray.add(obj);
       } else {
         unflattenArray.add(value);
@@ -592,11 +598,12 @@ public final class JsonUnflattener {
   }
 
   private void setUnflattenedValue(JsonObjectCore<?> flattened, String key,
-      JsonValueCore<?> currentVal, String objKey, Integer aryIdx, ArrayPaddingBudget budget) {
+      JsonValueCore<?> currentVal, String objKey, Integer aryIdx, ArrayPaddingBudget budget,
+      int depth) {
     JsonValueCore<?> val = flattened.get(key);
     // The objects inside a kept array are flattened as well. They must be unflattened only once,
     // or a key like "a.b", which the first time restores from ["a.b"], is split the second time
-    if (val.isArray()) val = unflattenArray(val.asArray(), budget).asValue();
+    if (val.isArray()) val = unflattenArray(val.asArray(), budget, depth + 1).asValue();
     if (objKey != null) {
       objectOnPath(key, currentVal).set(objKey, val);
     } else { // aryIdx != null
