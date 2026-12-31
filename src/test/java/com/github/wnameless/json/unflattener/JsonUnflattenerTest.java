@@ -958,6 +958,18 @@ public class JsonUnflattenerTest {
     assertThrows(IllegalArgumentException.class,
         () -> new JsonUnflattener("{\"x\":[{\"a.b.c\":1}]}").withMaxNestingDepth(2).unflatten());
 
+    // The enclosing key and its kept array use levels of their own, so keys inside kept arrays
+    // cannot stack past the limit one object at a time
+    String kept = "{\"x\":[{\"a.b\":[{\"c.d\":1}]}]}";
+    assertEquals("{\"x\":[{\"a\":{\"b\":[{\"c\":{\"d\":1}}]}}]}",
+        new JsonUnflattener(kept).withMaxNestingDepth(7).unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(kept).withMaxNestingDepth(6).unflatten());
+    String stacked = "{\"a" + ".a".repeat(399) + "\":[{\"b" + ".b".repeat(399) + "\":1}]}";
+    assertThrows(IllegalArgumentException.class, () -> new JsonUnflattener(stacked).unflatten());
+    assertThrows(IllegalArgumentException.class,
+        () -> new JsonUnflattener(stacked).unflattenAsMap());
+
     // Gson writes 600 levels on the default stack, while the default limit refuses them
     JsonCore<?> gson = new GsonJsonCore();
     String deep = "{\"a" + ".a".repeat(599) + "\":1}";
